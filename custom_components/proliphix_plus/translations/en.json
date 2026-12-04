@@ -9,6 +9,15 @@
           "username": "Username",
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "Update Proliphix thermostat connection",
+        "description": "Change the IP address or credentials. The Home Assistant device and its entities stay the same.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -17,7 +26,8 @@
       "unknown": "Unexpected error occurred."
     },
     "abort": {
-      "already_configured": "This thermostat is already configured."
+      "already_configured": "This thermostat is already configured.",
+      "reconfigure_successful": "Thermostat connection updated."
     }
   },
   "options": {

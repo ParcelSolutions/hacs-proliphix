@@ -73,6 +73,8 @@ Add the integration via the UI. You will need:
 - Thermostat IP address (optionally with port, e.g. `192.168.1.10:8080`)
 - Username and password (from the thermostat web interface)
 
+To change the host or credentials later, open **Settings → Devices & services → Proliphix Plus → ⋮ → Reconfigure**. The Home Assistant device and its entities stay the same.
+
 ### Options
 
 - **Poll interval** — how often to refresh data (default: 60 seconds)
