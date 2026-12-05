@@ -18,9 +18,31 @@ CONF_PASSWORD = "password"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_AUTO_TIME_SYNC = "auto_time_sync"
 CONF_HEAT_ONLY = "heat_only"
+CONF_ENFORCE_WEEKLY_SCHEDULE = "enforce_weekly_schedule"
+CONF_WEEKLY_SCHEDULE_CLASS = "weekly_schedule_class"
 
 DEFAULT_SCAN_INTERVAL = 60
 MIN_SCAN_INTERVAL = 30
+
+# Options-flow order for the three typical days (In, Away, Out).
+SCHEDULE_CLASS_ORDER: tuple[str, ...] = ("home", "away", "out")
+DEFAULT_SCHEDULE_HEAT_F = 68.0
+DEFAULT_SCHEDULE_COOL_F = 74.0
+# Morning, day, evening, night when the thermostat has no start time.
+DEFAULT_PERIOD_START_MINUTES: dict[str, int] = {
+    "morn": 6 * 60,
+    "day": 8 * 60,
+    "eve": 18 * 60,
+    "night": 22 * 60,
+}
+# Period start OIDs are minutes from midnight. 23:59 is the last valid minute.
+PERIOD_START_MAX_MINUTE = 23 * 60 + 59
+# Period temperatures are stored in decidegrees, so ignore sub-tenth noise.
+SETPOINT_MATCH_TOLERANCE_F = 0.1
+SCHEDULE_TEMP_MIN_F = 45.0
+SCHEDULE_TEMP_MAX_F = 95.0
+SCHEDULE_TEMP_STEP_F = 0.5
+WEEKLY_SCHEDULE_CHECK_MINUTES = 15
 
 TIMEOUT = 5
 MAX_ATTEMPTS = 3
@@ -176,6 +198,11 @@ PRESET_TO_SCHEDULE_CLASS: dict[str, int] = {
 }
 
 
+def schedule_period_start_oid(class_index: int, period: int) -> str:
+    """OID for a period start time, in minutes from midnight."""
+    return f"4.4.1.3.{class_index}.{period}"
+
+
 def schedule_heat_oid(class_index: int, period: int) -> str:
     """OID for period heat setback (1-based class and period)."""
     return f"4.4.1.4.{class_index}.{period}"
@@ -184,6 +211,17 @@ def schedule_heat_oid(class_index: int, period: int) -> str:
 def schedule_cool_oid(class_index: int, period: int) -> str:
     """OID for period cool setback (1-based class and period)."""
     return f"4.4.1.5.{class_index}.{period}"
+
+
+def schedule_setpoint_key(preset: str, period: str, *, heat: bool) -> str:
+    """Option key for one typical-day period temperature."""
+    kind = "heat" if heat else "cool"
+    return f"{preset}_{period}_{kind}"
+
+
+def schedule_period_start_key(preset: str, period: str) -> str:
+    """Option key for one typical-day period start time."""
+    return f"{preset}_{period}_start"
 
 
 ATTR_FAN = "fan"

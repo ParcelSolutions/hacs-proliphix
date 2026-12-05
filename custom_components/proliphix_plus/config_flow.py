@@ -8,19 +8,50 @@ from typing import Any
 import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TimeSelector,
+)
 
 from .api import ProliphixAuthError, ProliphixClient, ProliphixConnectionError
 from .const import (
     CONF_AUTO_TIME_SYNC,
+    CONF_ENFORCE_WEEKLY_SCHEDULE,
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
+    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MIN_SCAN_INTERVAL,
+    SCHEDULE_CLASS_ORDER,
+    SCHEDULE_PERIODS,
+    SCHEDULE_TEMP_MAX_F,
+    SCHEDULE_TEMP_MIN_F,
+    SCHEDULE_TEMP_STEP_F,
+    schedule_period_start_key,
+    schedule_setpoint_key,
+)
+from .models import ProliphixData
+from .schedule import (
+    iter_schedule_setpoints,
+    period_starts_in_order,
+    suggested_period_start,
+    suggested_setpoint,
+    suggested_week_class,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -165,36 +196,178 @@ class ProliphixPlusConfigFlow(ConfigFlow, domain=DOMAIN):
         return ProliphixPlusOptionsFlow()
 
 
+_PERIOD_START_SELECTOR = TimeSelector()
+
+_SETPOINT_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=SCHEDULE_TEMP_MIN_F,
+        max=SCHEDULE_TEMP_MAX_F,
+        step=SCHEDULE_TEMP_STEP_F,
+        unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
+        mode=NumberSelectorMode.BOX,
+    )
+)
+
+_WEEK_CLASS_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(SCHEDULE_CLASS_ORDER),
+        translation_key="day_class",
+        mode=SelectSelectorMode.DROPDOWN,
+    )
+)
+
+
 class ProliphixPlusOptionsFlow(OptionsFlow):
     """Handle options flow."""
+
+    def __init__(self) -> None:
+        """Initialize the collected options."""
+        super().__init__()
+        self._options: dict[str, Any] = {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Manage options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            self._options = dict(user_input)
+            # Keep times and setpoints from the previous save. Later steps replace
+            # the ones the user can still edit, including cool when heat-only is off.
+            self._keep_saved_setpoints()
+            if not user_input[CONF_ENFORCE_WEEKLY_SCHEDULE]:
+                return self.async_create_entry(title="", data=self._options)
+            return await self.async_step_setpoints_home()
 
         options = self.config_entry.options
+        data = self._thermostat_data()
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(CONF_SCAN_INTERVAL): vol.All(
+                            vol.Coerce(int),
+                            vol.Range(min=MIN_SCAN_INTERVAL, max=600),
+                        ),
+                        vol.Required(CONF_AUTO_TIME_SYNC): bool,
+                        vol.Required(CONF_HEAT_ONLY): bool,
+                        vol.Required(CONF_ENFORCE_WEEKLY_SCHEDULE): bool,
+                        vol.Required(CONF_WEEKLY_SCHEDULE_CLASS): _WEEK_CLASS_SELECTOR,
+                    }
+                ),
                 {
-                    vol.Required(
-                        CONF_SCAN_INTERVAL,
-                        default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_SCAN_INTERVAL, max=600),
+                    CONF_SCAN_INTERVAL: options.get(
+                        CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
                     ),
-                    vol.Required(
-                        CONF_AUTO_TIME_SYNC,
-                        default=options.get(CONF_AUTO_TIME_SYNC, False),
-                    ): bool,
-                    vol.Required(
-                        CONF_HEAT_ONLY,
-                        default=options.get(CONF_HEAT_ONLY, False),
-                    ): bool,
-                }
+                    CONF_AUTO_TIME_SYNC: options.get(CONF_AUTO_TIME_SYNC, False),
+                    CONF_HEAT_ONLY: options.get(CONF_HEAT_ONLY, False),
+                    CONF_ENFORCE_WEEKLY_SCHEDULE: options.get(
+                        CONF_ENFORCE_WEEKLY_SCHEDULE, False
+                    ),
+                    CONF_WEEKLY_SCHEDULE_CLASS: suggested_week_class(options, data),
+                },
             ),
         )
+
+    async def async_step_setpoints_home(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Collect In typical-day setpoints."""
+        return await self._async_setpoint_step("home", user_input)
+
+    async def async_step_setpoints_away(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Collect Away typical-day setpoints."""
+        return await self._async_setpoint_step("away", user_input)
+
+    async def async_step_setpoints_out(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Collect Out typical-day setpoints."""
+        return await self._async_setpoint_step("out", user_input)
+
+    async def _async_setpoint_step(
+        self, preset: str, user_input: dict[str, Any] | None
+    ) -> FlowResult:
+        """Show one typical day, then advance to the next."""
+        if user_input is not None:
+            # Each period has to start later in the day than the one before it.
+            # Stay on this step until the four times are in that order.
+            if not period_starts_in_order(user_input, preset):
+                return self.async_show_form(
+                    step_id=f"setpoints_{preset}",
+                    data_schema=self._setpoint_schema(preset, user_input),
+                    errors={"base": "period_order"},
+                )
+            self._options.update(user_input)
+            if preset == "home":
+                return await self.async_step_setpoints_away()
+            if preset == "away":
+                return await self.async_step_setpoints_out()
+            return self.async_create_entry(title="", data=self._options)
+
+        return self.async_show_form(
+            step_id=f"setpoints_{preset}",
+            data_schema=self._setpoint_schema(preset),
+        )
+
+    def _setpoint_schema(
+        self, preset: str, submitted: dict[str, Any] | None = None
+    ) -> vol.Schema:
+        """Build start time and temperature fields for one typical day."""
+        options = self.config_entry.options
+        data = self._thermostat_data()
+        heat_only = bool(self._options.get(CONF_HEAT_ONLY))
+        entered = submitted or {}
+        fields: dict[Any, Any] = {}
+        suggested: dict[str, Any] = {}
+        for period_index, period_key in enumerate(SCHEDULE_PERIODS, start=1):
+            start_key = schedule_period_start_key(preset, period_key)
+            fields[vol.Required(start_key)] = _PERIOD_START_SELECTOR
+            suggested[start_key] = entered.get(start_key) or suggested_period_start(
+                options, data, preset, period_index
+            )
+            heat_key = schedule_setpoint_key(preset, period_key, heat=True)
+            fields[vol.Required(heat_key)] = _SETPOINT_SELECTOR
+            suggested[heat_key] = entered.get(
+                heat_key,
+                suggested_setpoint(options, data, preset, period_index, heat=True),
+            )
+            if heat_only:
+                continue
+            cool_key = schedule_setpoint_key(preset, period_key, heat=False)
+            fields[vol.Required(cool_key)] = _SETPOINT_SELECTOR
+            suggested[cool_key] = entered.get(
+                cool_key,
+                suggested_setpoint(options, data, preset, period_index, heat=False),
+            )
+        return self.add_suggested_values_to_schema(vol.Schema(fields), suggested)
+
+    def _keep_saved_setpoints(self) -> None:
+        """Copy previously saved period times and temperatures into the new options."""
+        saved = self.config_entry.options
+        for preset in SCHEDULE_CLASS_ORDER:
+            for period_key in SCHEDULE_PERIODS:
+                start_key = schedule_period_start_key(preset, period_key)
+                if start_key in saved and start_key not in self._options:
+                    self._options[start_key] = saved[start_key]
+        for preset, _period_index, period_key, heat in iter_schedule_setpoints(
+            heat_only=False
+        ):
+            key = schedule_setpoint_key(preset, period_key, heat=heat)
+            if key in saved and key not in self._options:
+                self._options[key] = saved[key]
+
+    def _thermostat_data(self) -> ProliphixData | None:
+        """Return the latest poll, if the thermostat is already set up."""
+        domain_data = self.hass.data.get(DOMAIN)
+        if not isinstance(domain_data, dict):
+            return None
+        coordinator = domain_data.get(self.config_entry.entry_id)
+        if coordinator is None:
+            return None
+        data = getattr(coordinator, "data", None)
+        if isinstance(data, ProliphixData):
+            return data
+        return None

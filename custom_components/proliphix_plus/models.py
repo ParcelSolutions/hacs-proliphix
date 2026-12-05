@@ -24,6 +24,17 @@ def flatten_response(parsed: dict[str, list[str]]) -> dict[str, str]:
     }
 
 
+def _schedule_class_index(preset: str) -> int | None:
+    """Map a preset name, including legacy aliases, to a day-class index."""
+    from .const import PRESET_TO_SCHEDULE_CLASS
+
+    if preset == "sleep":
+        preset = "out"
+    if preset == "vacation":
+        preset = "away"
+    return PRESET_TO_SCHEDULE_CLASS.get(preset)
+
+
 def int_or_none(raw: Any) -> int | None:
     """Parse int or return None."""
     if raw is None or raw == "":
@@ -229,18 +240,9 @@ class ProliphixData:
         self, preset: str, period: int, *, heat: bool = True
     ) -> float | None:
         """Get day-class period heat/cool setback in Fahrenheit."""
-        from .const import (
-            PRESET_TO_SCHEDULE_CLASS,
-            schedule_cool_oid,
-            schedule_heat_oid,
-        )
+        from .const import schedule_cool_oid, schedule_heat_oid
 
-        # Accept legacy "sleep" name as Out.
-        if preset == "sleep":
-            preset = "out"
-        if preset == "vacation":
-            preset = "away"
-        class_index = PRESET_TO_SCHEDULE_CLASS.get(preset)
+        class_index = _schedule_class_index(preset)
         if class_index is None or period < 1 or period > 4:
             return None
         oid = (
@@ -249,6 +251,24 @@ class ProliphixData:
             else schedule_cool_oid(class_index, period)
         )
         return setback_to_fahrenheit(self.raw.get(oid_key(oid)))
+
+    def get_period_start(self, preset: str, period: int) -> int | None:
+        """Return a typical-day period start as minutes from midnight.
+
+        Readings outside 00:00–23:59 are ignored so a bad value is not treated
+        as a real start time.
+        """
+        from .const import PERIOD_START_MAX_MINUTE, schedule_period_start_oid
+
+        class_index = _schedule_class_index(preset)
+        if class_index is None or period < 1 or period > 4:
+            return None
+        minutes = int_or_none(
+            self.raw.get(oid_key(schedule_period_start_oid(class_index, period)))
+        )
+        if minutes is None or minutes < 0 or minutes > PERIOD_START_MAX_MINUTE:
+            return None
+        return minutes
 
     def get_preset_temp(self, preset: str, heat: bool = True) -> float | None:
         """Get period-1 setback for a day class."""

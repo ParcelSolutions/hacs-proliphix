@@ -1,5 +1,6 @@
 """Tests for Proliphix coordinator."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -8,8 +9,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.proliphix_plus.api import ProliphixConnectionError
+from custom_components.proliphix_plus.const import CONF_ENFORCE_WEEKLY_SCHEDULE
 from custom_components.proliphix_plus.coordinator import ProliphixDataUpdateCoordinator
 from custom_components.proliphix_plus.models import ProliphixData
+from tests.test_schedule import schedule_data, schedule_options
 
 
 @pytest.fixture
@@ -53,3 +56,120 @@ async def test_coordinator_update_connection_error(
     with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
     assert coordinator.last_error is not None
+
+
+async def test_schedule_check_skipped_when_disabled(
+    hass: HomeAssistant,
+    mock_entry: ConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Enforcement off does not write, even when the thermostat differs."""
+    mock_entry.options = schedule_options(enforce=False, day_class="home")
+    mock_client.write_oids = AsyncMock()
+    coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
+    coordinator.async_set_updated_data(schedule_data(day_class=3))
+
+    with caplog.at_level(logging.INFO):
+        await coordinator._async_enforce_weekly_schedule(None)
+
+    mock_client.write_oids.assert_not_called()
+    assert "Weekly schedule check" not in caplog.text
+
+
+async def test_schedule_check_writes_once_when_class_differs(
+    hass: HomeAssistant,
+    mock_entry: ConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A class mismatch is corrected with one write and an info log."""
+    mock_entry.options = schedule_options(day_class="home")
+    mock_client.write_oids = AsyncMock()
+    coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
+    coordinator.async_set_updated_data(schedule_data(day_class=3))
+
+    with caplog.at_level(logging.INFO):
+        await coordinator._async_enforce_weekly_schedule(None)
+        await hass.async_block_till_done()
+
+    try:
+        mock_client.write_oids.assert_awaited_once()
+        payload = mock_client.write_oids.await_args.args[0]
+        assert payload["4.1.11"] == 1
+        assert "correcting class Away -> In, all 7 days" in caplog.text
+    finally:
+        await coordinator.async_shutdown()
+
+
+async def test_schedule_check_logs_match_without_writing(
+    hass: HomeAssistant,
+    mock_entry: ConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A matching thermostat is logged and not written."""
+    mock_entry.options = schedule_options()
+    mock_client.write_oids = AsyncMock()
+    coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
+    coordinator.async_set_updated_data(schedule_data())
+
+    with caplog.at_level(logging.INFO):
+        await coordinator._async_enforce_weekly_schedule(None)
+
+    mock_client.write_oids.assert_not_called()
+    assert "Weekly schedule check: class, times, and setpoints match" in caplog.text
+
+
+async def test_schedule_check_logs_failed_write(
+    hass: HomeAssistant,
+    mock_entry: ConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed correction is logged and does not raise."""
+    mock_entry.options = schedule_options(day_class="home")
+    mock_client.write_oids = AsyncMock(side_effect=ProliphixConnectionError("down"))
+    coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
+    coordinator.async_set_updated_data(schedule_data(day_class=3))
+
+    with caplog.at_level(logging.WARNING):
+        await coordinator._async_enforce_weekly_schedule(None)
+
+    assert "Weekly schedule check failed: down" in caplog.text
+
+
+async def test_schedule_check_starts_when_enforced(
+    hass: HomeAssistant,
+    mock_entry: ConfigEntry,
+    mock_client: MagicMock,
+) -> None:
+    """Startup runs the check immediately and the listener can be cancelled."""
+    mock_entry.options = schedule_options(day_class="away")
+    mock_client.write_oids = AsyncMock()
+    coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
+    coordinator.async_set_updated_data(schedule_data(day_class=1))
+
+    await coordinator.async_setup_weekly_schedule_check()
+    await hass.async_block_till_done()
+    try:
+        mock_client.write_oids.assert_awaited_once()
+        assert coordinator._unsub_schedule_check is not None
+    finally:
+        await coordinator.async_shutdown()
+    assert coordinator._unsub_schedule_check is None
+
+
+async def test_schedule_check_not_started_when_disabled(
+    hass: HomeAssistant,
+    mock_entry: ConfigEntry,
+    mock_client: MagicMock,
+) -> None:
+    """Enforcement off does not install the 15-minute listener."""
+    mock_entry.options = {CONF_ENFORCE_WEEKLY_SCHEDULE: False}
+    mock_client.write_oids = AsyncMock()
+    coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
+
+    await coordinator.async_setup_weekly_schedule_check()
+    mock_client.write_oids.assert_not_called()
+    assert coordinator._unsub_schedule_check is None

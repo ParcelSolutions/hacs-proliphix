@@ -34,11 +34,86 @@
     "step": {
       "init": {
         "title": "Proliphix Plus options",
+        "description": "When weekly schedule enforcement is on, Home Assistant programs one In, Away, or Out class for every day, the start time of each period, and the setpoints for each typical day. It checks every 15 minutes and writes only if the class, times, or setpoints differ, so the thermostat keeps running on its own.",
         "data": {
           "scan_interval": "Poll interval (seconds)",
           "auto_time_sync": "Automatic daily time synchronization",
-          "heat_only": "Heat only (no cooling or fan connected)"
+          "heat_only": "Heat only (no cooling or fan connected)",
+          "enforce_weekly_schedule": "Enforce weekly schedule",
+          "weekly_schedule_class": "Week class"
         }
+      },
+      "setpoints_home": {
+        "title": "In day setpoints",
+        "description": "Start times and morning, day, evening, and night temperatures for the In typical day. Each period must start later than the one before it.",
+        "data": {
+          "home_morn_start": "Morning start",
+          "home_day_start": "Day start",
+          "home_eve_start": "Evening start",
+          "home_night_start": "Night start",
+          "home_morn_heat": "Morning heat",
+          "home_morn_cool": "Morning cool",
+          "home_day_heat": "Day heat",
+          "home_day_cool": "Day cool",
+          "home_eve_heat": "Evening heat",
+          "home_eve_cool": "Evening cool",
+          "home_night_heat": "Night heat",
+          "home_night_cool": "Night cool"
+        },
+        "error": {
+          "period_order": "Morning, day, evening, and night must start later in the day, in that order."
+        }
+      },
+      "setpoints_away": {
+        "title": "Away day setpoints",
+        "description": "Start times and morning, day, evening, and night temperatures for the Away typical day. Each period must start later than the one before it.",
+        "data": {
+          "away_morn_start": "Morning start",
+          "away_day_start": "Day start",
+          "away_eve_start": "Evening start",
+          "away_night_start": "Night start",
+          "away_morn_heat": "Morning heat",
+          "away_morn_cool": "Morning cool",
+          "away_day_heat": "Day heat",
+          "away_day_cool": "Day cool",
+          "away_eve_heat": "Evening heat",
+          "away_eve_cool": "Evening cool",
+          "away_night_heat": "Night heat",
+          "away_night_cool": "Night cool"
+        },
+        "error": {
+          "period_order": "Morning, day, evening, and night must start later in the day, in that order."
+        }
+      },
+      "setpoints_out": {
+        "title": "Out day setpoints",
+        "description": "Start times and morning, day, evening, and night temperatures for the Out typical day. Each period must start later than the one before it.",
+        "data": {
+          "out_morn_start": "Morning start",
+          "out_day_start": "Day start",
+          "out_eve_start": "Evening start",
+          "out_night_start": "Night start",
+          "out_morn_heat": "Morning heat",
+          "out_morn_cool": "Morning cool",
+          "out_day_heat": "Day heat",
+          "out_day_cool": "Day cool",
+          "out_eve_heat": "Evening heat",
+          "out_eve_cool": "Evening cool",
+          "out_night_heat": "Night heat",
+          "out_night_cool": "Night cool"
+        },
+        "error": {
+          "period_order": "Morning, day, evening, and night must start later in the day, in that order."
+        }
+      }
+    }
+  },
+  "selector": {
+    "day_class": {
+      "options": {
+        "home": "In",
+        "away": "Away",
+        "out": "Out"
       }
     }
   },

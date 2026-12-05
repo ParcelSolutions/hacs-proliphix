@@ -80,6 +80,7 @@ To change the host or credentials later, open **Settings → Devices & services 
 - **Poll interval** — how often to refresh data (default: 60 seconds)
 - **Automatic time sync** — daily clock synchronization with Home Assistant
 - **Heat only** — enable when no cooling or fan is connected; hides cool/fan controls and only uses heat setpoints
+- **Enforce weekly schedule** — program one In, Away, or Out class for all seven days, plus the morning, day, evening, and night start times and setpoints for each typical day. Home Assistant checks every 15 minutes and writes only when the class, times, or setpoints differ, so the thermostat keeps running on its own
 
 ## Supported Devices
 

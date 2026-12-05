@@ -9,7 +9,20 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.proliphix_plus.const import DOMAIN
+from custom_components.proliphix_plus.const import (
+    CONF_AUTO_TIME_SYNC,
+    CONF_ENFORCE_WEEKLY_SCHEDULE,
+    CONF_HEAT_ONLY,
+    CONF_SCAN_INTERVAL,
+    CONF_WEEKLY_SCHEDULE_CLASS,
+    DEFAULT_PERIOD_START_MINUTES,
+    DOMAIN,
+    SCHEDULE_PERIODS,
+    schedule_period_start_key,
+    schedule_setpoint_key,
+)
+from custom_components.proliphix_plus.models import ProliphixData, oid_key
+from custom_components.proliphix_plus.schedule import format_period_start
 
 
 def _suggested_value(schema: vol.Schema, key: str) -> Any:
@@ -177,3 +190,186 @@ async def test_reconfigure_cannot_connect(hass: HomeAssistant) -> None:
     assert result["errors"]["base"] == "cannot_connect"
     assert entry.data[CONF_HOST] == "192.168.1.10"
     assert entry.title == "Living Room"
+
+
+def _options_input(
+    *, enforce: bool, heat_only: bool = False, week_class: str = "home"
+) -> dict:
+    """Return the first options step."""
+    return {
+        CONF_SCAN_INTERVAL: 60,
+        CONF_AUTO_TIME_SYNC: False,
+        CONF_HEAT_ONLY: heat_only,
+        CONF_ENFORCE_WEEKLY_SCHEDULE: enforce,
+        CONF_WEEKLY_SCHEDULE_CLASS: week_class,
+    }
+
+
+def _setpoint_input(preset: str, *, heat_only: bool = False) -> dict:
+    """Return period start times and temperatures for one typical day."""
+    data = {}
+    for period in SCHEDULE_PERIODS:
+        data[schedule_period_start_key(preset, period)] = format_period_start(
+            DEFAULT_PERIOD_START_MINUTES[period]
+        )
+        data[schedule_setpoint_key(preset, period, heat=True)] = 68
+        if not heat_only:
+            data[schedule_setpoint_key(preset, period, heat=False)] = 74
+    return data
+
+
+async def test_options_form_shows_schedule_fields(hass: HomeAssistant) -> None:
+    """The options form offers the week class and enforcement toggle."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert CONF_ENFORCE_WEEKLY_SCHEDULE in result["data_schema"].schema
+    assert CONF_WEEKLY_SCHEDULE_CLASS in result["data_schema"].schema
+    assert _suggested_value(result["data_schema"], CONF_WEEKLY_SCHEDULE_CLASS) == "home"
+    assert (
+        _suggested_value(result["data_schema"], CONF_ENFORCE_WEEKLY_SCHEDULE) is False
+    )
+
+
+async def test_options_setpoint_steps_when_enforced(hass: HomeAssistant) -> None:
+    """Enforcement walks In, Away, and Out setpoint steps before saving."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=True, week_class="away"),
+    )
+    assert result["step_id"] == "setpoints_home"
+    assert "home_morn_start" in result["data_schema"].schema
+    assert "home_day_start" in result["data_schema"].schema
+    assert "home_eve_start" in result["data_schema"].schema
+    assert "home_night_start" in result["data_schema"].schema
+    assert "home_morn_heat" in result["data_schema"].schema
+    assert "home_morn_cool" in result["data_schema"].schema
+    assert _suggested_value(result["data_schema"], "home_morn_start") == "06:00:00"
+    assert _suggested_value(result["data_schema"], "home_morn_heat") == 68.0
+    assert _suggested_value(result["data_schema"], "home_morn_cool") == 74.0
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _setpoint_input("home"),
+    )
+    assert result["step_id"] == "setpoints_away"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _setpoint_input("away"),
+    )
+    assert result["step_id"] == "setpoints_out"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _setpoint_input("out"),
+    )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WEEKLY_SCHEDULE_CLASS] == "away"
+    assert result["data"][CONF_ENFORCE_WEEKLY_SCHEDULE] is True
+    assert result["data"]["home_morn_heat"] == 68
+    assert result["data"]["home_morn_start"] == "06:00:00"
+    assert result["data"]["out_night_cool"] == 74
+
+
+async def test_options_heat_only_skips_cool_setpoints(hass: HomeAssistant) -> None:
+    """Heat-only setpoint steps ask for heat temperatures only."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=True, heat_only=True),
+    )
+
+    assert result["step_id"] == "setpoints_home"
+    assert "home_morn_start" in result["data_schema"].schema
+    assert "home_morn_heat" in result["data_schema"].schema
+    assert "home_morn_cool" not in result["data_schema"].schema
+
+
+async def test_options_disabled_keeps_saved_setpoints(hass: HomeAssistant) -> None:
+    """Turning enforcement off does not drop setpoints saved earlier."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            "home_morn_heat": 70,
+            "home_morn_start": "07:30:00",
+            "away_night_cool": 76,
+        },
+    )
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=False, week_class="out"),
+    )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_ENFORCE_WEEKLY_SCHEDULE] is False
+    assert result["data"][CONF_WEEKLY_SCHEDULE_CLASS] == "out"
+    assert result["data"]["home_morn_heat"] == 70
+    assert result["data"]["home_morn_start"] == "07:30:00"
+    assert result["data"]["away_night_cool"] == 76
+
+
+async def test_options_prefill_from_thermostat(hass: HomeAssistant) -> None:
+    """An unset schedule is prefilled from the thermostat's current values."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    raw = {oid_key(f"4.4.3.2.{day}"): "3" for day in range(1, 8)}
+    raw[oid_key("4.4.1.4.3.1")] = "500"
+    raw[oid_key("4.4.1.3.3.1")] = "300"
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = type(
+        "Coordinator",
+        (),
+        {"data": ProliphixData.from_raw(raw)},
+    )()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert _suggested_value(result["data_schema"], CONF_WEEKLY_SCHEDULE_CLASS) == "away"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=True, week_class="away"),
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _setpoint_input("home"),
+    )
+    assert result["step_id"] == "setpoints_away"
+    assert _suggested_value(result["data_schema"], "away_morn_heat") == 50.0
+    assert _suggested_value(result["data_schema"], "away_morn_start") == "05:00:00"
+
+
+async def test_options_rejects_period_times_out_of_order(hass: HomeAssistant) -> None:
+    """A typical day stays on its step when a later period starts earlier."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=True),
+    )
+    submitted = _setpoint_input("home")
+    submitted["home_day_start"] = "05:00:00"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        submitted,
+    )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "setpoints_home"
+    assert result["errors"]["base"] == "period_order"
+    assert _suggested_value(result["data_schema"], "home_day_start") == "05:00:00"

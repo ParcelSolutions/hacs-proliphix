@@ -61,6 +61,19 @@ def test_get_schedule_temp() -> None:
     assert data.weekly_schedule_class == 1
 
 
+def test_get_period_start() -> None:
+    """Period start times are minutes from midnight, and out-of-range values are ignored."""
+    raw = {
+        "OID4_4_1_3_3_1": "300",
+        "OID4_4_1_3_2_1": "1500",
+    }
+    data = ProliphixData.from_raw(raw)
+    assert data.get_period_start("away", 1) == 300
+    assert data.get_period_start("vacation", 1) == 300
+    assert data.get_period_start("out", 1) is None
+    assert data.get_period_start("sleep", 1) is None
+
+
 def test_decidegrees_to_celsius() -> None:
     """Test temperature conversion to Celsius."""
     # 720 decidegrees = 72F = 22.2C

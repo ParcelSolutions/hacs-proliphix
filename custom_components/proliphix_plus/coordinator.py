@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
@@ -15,8 +16,19 @@ from .api import (
     ProliphixClient,
     ProliphixConnectionError,
 )
-from .const import DEFAULT_SCAN_INTERVAL, DOMAIN, WEEKLY_SCHEDULE_OIDS
+from .const import (
+    CONF_AUTO_TIME_SYNC,
+    CONF_ENFORCE_WEEKLY_SCHEDULE,
+    CONF_WEEKLY_SCHEDULE_CLASS,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    PRESET_TO_CLASS,
+    WEEKLY_SCHEDULE_CHECK_MINUTES,
+    WEEKLY_SCHEDULE_OIDS,
+)
+from .helpers import get_entry_options, is_heat_only
 from .models import ProliphixData, oid_key
+from .schedule import build_schedule_correction
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,15 +46,18 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
     ) -> None:
         """Initialize coordinator."""
         self.client = client
-        self.config_entry = entry
         options = getattr(entry, "options", None) or {}
         scan_interval = options.get("scan_interval", DEFAULT_SCAN_INTERVAL)
         self.last_successful_sync: datetime | None = None
         self.last_error: str | None = None
+        self._unsub_schedule_check: Any = None
 
+        # Pass the entry explicitly. The coordinator otherwise reads a context
+        # variable that is empty in tests and outside the setup task.
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=scan_interval),
         )
@@ -65,11 +80,78 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
         self.last_error = None
 
         # Optional auto time sync if drift > 60 seconds
-        options = getattr(self.config_entry, "options", None) or {}
-        if options.get("auto_time_sync"):
+        options = get_entry_options(self.config_entry)
+        if options.get(CONF_AUTO_TIME_SYNC):
             await self._maybe_sync_time(data)
 
         return data
+
+    async def async_setup_weekly_schedule_check(self) -> None:
+        """Start the 15-minute check, and run it once immediately."""
+        self._cancel_weekly_schedule_check()
+        options = get_entry_options(self.config_entry)
+        if not options.get(CONF_ENFORCE_WEEKLY_SCHEDULE):
+            return
+        self._unsub_schedule_check = async_track_time_interval(
+            self.hass,
+            self._async_enforce_weekly_schedule,
+            timedelta(minutes=WEEKLY_SCHEDULE_CHECK_MINUTES),
+        )
+        await self._async_enforce_weekly_schedule(None)
+
+    def _cancel_weekly_schedule_check(self) -> None:
+        """Stop the schedule check listener."""
+        if self._unsub_schedule_check is not None:
+            self._unsub_schedule_check()
+            self._unsub_schedule_check = None
+
+    async def async_shutdown(self) -> None:
+        """Cancel the schedule check and stop polling."""
+        self._cancel_weekly_schedule_check()
+        await super().async_shutdown()
+
+    async def _async_enforce_weekly_schedule(self, _now: datetime | None) -> None:
+        """Rewrite the week class, period times, and setpoints when they differ.
+
+        A match leaves the thermostat alone so it can keep running its schedule.
+        HVAC mode, fan, hold, vacation, and the clock are not written here.
+        """
+        options = get_entry_options(self.config_entry)
+        if not options.get(CONF_ENFORCE_WEEKLY_SCHEDULE):
+            return
+        data = self.data
+        if data is None:
+            _LOGGER.warning("Weekly schedule check skipped: no thermostat data")
+            return
+        class_name = options.get(CONF_WEEKLY_SCHEDULE_CLASS)
+        if class_name not in PRESET_TO_CLASS:
+            _LOGGER.warning(
+                "Weekly schedule check: week class %r is not In, Away, or Out",
+                class_name,
+            )
+        try:
+            correction = build_schedule_correction(
+                data,
+                options,
+                heat_only=is_heat_only(self.config_entry),
+            )
+        except Exception:
+            _LOGGER.exception("Weekly schedule check failed")
+            return
+        if correction is None:
+            if class_name in PRESET_TO_CLASS:
+                _LOGGER.info("Weekly schedule check: class, times, and setpoints match")
+            return
+        _LOGGER.info("Weekly schedule check: correcting %s", correction.summary)
+        try:
+            await self.client.write_oids(correction.payload)
+        except (ProliphixAuthError, ProliphixConnectionError) as err:
+            _LOGGER.warning("Weekly schedule check failed: %s", err)
+            return
+        except Exception:
+            _LOGGER.exception("Weekly schedule check failed")
+            return
+        await self.async_request_refresh()
 
     async def _maybe_sync_time(self, data: ProliphixData) -> None:
         """Sync clock if drift exceeds 60 seconds."""
