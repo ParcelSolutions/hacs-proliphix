@@ -1,9 +1,9 @@
 """Schedule helpers for Proliphix Plus.
 
-Home Assistant stores the start time of each period and the period setpoints
-for each typical day. The coordinator compares that stored schedule with the
-thermostat and writes only the values that differ. In, Away, and Out are chosen
-on the thermostat card, so the check does not rewrite the week class.
+Home Assistant stores the start time of each period, the period setpoints for
+each typical day, and the In, Away, or Out status last chosen on the thermostat
+card. The coordinator compares that stored schedule with the thermostat and
+writes only the values that differ.
 
 Upload and download of a full schedule file are still unimplemented.
 """
@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
+    CLASS_TO_PRESET,
+    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_PERIOD_START_MINUTES,
     DEFAULT_SCHEDULE_COOL_F,
     DEFAULT_SCHEDULE_HEAT_F,
@@ -26,13 +28,14 @@ from .const import (
     SCHEDULE_CLASS_ORDER,
     SCHEDULE_PERIODS,
     SETPOINT_MATCH_TOLERANCE_F,
+    WEEKLY_SCHEDULE_OIDS,
     schedule_cool_oid,
     schedule_heat_oid,
     schedule_period_start_key,
     schedule_period_start_oid,
     schedule_setpoint_key,
 )
-from .models import ProliphixData, fahrenheit_to_decidegrees
+from .models import ProliphixData, fahrenheit_to_decidegrees, int_or_none
 
 if TYPE_CHECKING:
     from .coordinator import ProliphixDataUpdateCoordinator
@@ -53,7 +56,7 @@ SCHEDULE_PERIOD_LABELS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class ScheduleCorrection:
-    """OID write that restores the configured period times and setpoints."""
+    """OID write that restores period times, setpoints, and occupancy status."""
 
     payload: dict[str, Any]
     summary: str
@@ -166,15 +169,16 @@ def build_schedule_correction(
     *,
     heat_only: bool,
 ) -> ScheduleCorrection | None:
-    """Build one write when period times or setpoints differ.
+    """Build one write when the status, period times, or setpoints differ.
 
-    Returns None when the thermostat already matches. The payload never includes
-    the week class, clock, HVAC mode, fan, hold, or vacation. In, Away, and Out
-    stay under the thermostat card. Time and setpoint changes include only the
-    periods that differ.
+    Returns None when the thermostat already matches. The payload includes a
+    weekday or CurrentClass only when it differs from the status saved by Home
+    Assistant. It never includes the clock, HVAC mode, fan, hold, or vacation.
+    Time, setpoint, and status changes include only the values that differ.
     """
     payload: dict[str, Any] = {}
     parts: list[str] = []
+    _append_status_correction(data, options, payload, parts)
 
     for preset, period_index, period_key, heat in iter_schedule_setpoints(
         heat_only=heat_only
@@ -220,9 +224,54 @@ def build_schedule_correction(
 
     if not payload:
         return None
-    # Commit once, whether the times, the setpoints, or both changed.
+    # Commit once, whether the status, the times, the setpoints, or any of them changed.
     payload["4.1.9"] = "1"
     return ScheduleCorrection(payload=payload, summary="; ".join(parts))
+
+
+def _append_status_correction(
+    data: ProliphixData,
+    options: Mapping[str, Any],
+    payload: dict[str, Any],
+    parts: list[str],
+) -> None:
+    """Add weekday and CurrentClass writes when they differ from Home Assistant.
+
+    A missing reading is left alone. The check writes a value only when the
+    thermostat reports a different In, Away, or Out status.
+    """
+    preset = options.get(CONF_WEEKLY_SCHEDULE_CLASS)
+    if preset not in PRESET_TO_SCHEDULE_CLASS:
+        return
+    wanted = PRESET_TO_SCHEDULE_CLASS[preset]
+    observed: list[int] = []
+    for oid in WEEKLY_SCHEDULE_OIDS:
+        current = int_or_none(data.get_oid_value(oid))
+        if current is None or current == wanted:
+            continue
+        payload[oid] = str(wanted)
+        observed.append(current)
+    current_class = data.current_class
+    if current_class is not None and current_class != wanted:
+        # Same type set_preset writes for CurrentClass.
+        payload["4.1.11"] = wanted
+        observed.append(current_class)
+    if not observed:
+        return
+    unique = set(observed)
+    if len(unique) == 1:
+        current_label = _class_label(unique.pop())
+    else:
+        current_label = "mixed"
+    parts.append(f"status {current_label} -> {_class_label(wanted)}")
+
+
+def _class_label(class_value: int) -> str:
+    """Return the card label for a day class, or unset when it is unknown."""
+    preset = CLASS_TO_PRESET.get(class_value)
+    if preset is None:
+        return "unset"
+    return SCHEDULE_PRESET_LABELS[preset]
 
 
 def _format_clock(minutes: int | None) -> str:

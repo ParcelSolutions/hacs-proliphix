@@ -99,14 +99,82 @@ def test_tenth_degree_difference_matches() -> None:
     assert correction is None
 
 
-def test_wrong_weekday_is_left_for_the_thermostat_card() -> None:
-    """In, Away, and Out are not rewritten when a weekday differs."""
+def test_matching_status_adds_no_class_oids() -> None:
+    """A thermostat already on the saved status is left alone."""
+    data = schedule_data(overrides={oid_key("4.1.11"): "1"})
+    correction = build_schedule_correction(
+        data,
+        schedule_options(day_class="home"),
+        heat_only=False,
+    )
+    assert correction is None
+
+
+def test_wrong_weekday_restores_saved_status() -> None:
+    """A weekday that differs from Home Assistant is written back."""
     data = schedule_data(
         overrides={oid_key(WEEKLY_SCHEDULE_OIDS[1]): "3"},
     )
     correction = build_schedule_correction(
         data,
         schedule_options(day_class="home"),
+        heat_only=False,
+    )
+    assert correction is not None
+    assert correction.payload[WEEKLY_SCHEDULE_OIDS[1]] == "1"
+    assert WEEKLY_SCHEDULE_OIDS[0] not in correction.payload
+    assert "4.1.11" not in correction.payload
+    assert correction.payload["4.1.9"] == "1"
+    assert "2.5.1" not in correction.payload
+    assert "status Away -> In" in correction.summary
+
+
+def test_current_class_restores_saved_status() -> None:
+    """CurrentClass is written when it differs and the week already matches."""
+    data = schedule_data(overrides={oid_key("4.1.11"): "3"})
+    correction = build_schedule_correction(
+        data,
+        schedule_options(day_class="home"),
+        heat_only=False,
+    )
+    assert correction is not None
+    assert set(correction.payload) == {"4.1.11", "4.1.9"}
+    assert correction.payload["4.1.11"] == 1
+    assert "status Away -> In" in correction.summary
+
+
+def test_mixed_status_names_both_classes() -> None:
+    """Weekdays that disagree are described as mixed."""
+    data = schedule_data(
+        overrides={
+            oid_key(WEEKLY_SCHEDULE_OIDS[0]): "2",
+            oid_key(WEEKLY_SCHEDULE_OIDS[1]): "3",
+        },
+    )
+    correction = build_schedule_correction(
+        data,
+        schedule_options(day_class="home"),
+        heat_only=False,
+    )
+    assert correction is not None
+    assert correction.payload[WEEKLY_SCHEDULE_OIDS[0]] == "1"
+    assert correction.payload[WEEKLY_SCHEDULE_OIDS[1]] == "1"
+    assert "status mixed -> In" in correction.summary
+
+
+def test_missing_saved_class_skips_status() -> None:
+    """Without a Home Assistant status, a differing weekday is not written."""
+    options = schedule_options(day_class="home")
+    del options[CONF_WEEKLY_SCHEDULE_CLASS]
+    data = schedule_data(
+        overrides={
+            oid_key(WEEKLY_SCHEDULE_OIDS[1]): "3",
+            oid_key("4.1.11"): "3",
+        },
+    )
+    correction = build_schedule_correction(
+        data,
+        options,
         heat_only=False,
     )
     assert correction is None

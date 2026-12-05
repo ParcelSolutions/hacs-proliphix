@@ -17,8 +17,10 @@ from .api import (
     ProliphixConnectionError,
 )
 from .const import (
+    CLASS_TO_PRESET,
     CONF_AUTO_TIME_SYNC,
     CONF_ENFORCE_WEEKLY_SCHEDULE,
+    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     WEEKLY_SCHEDULE_CHECK_MINUTES,
@@ -26,7 +28,7 @@ from .const import (
 )
 from .helpers import get_entry_options, is_heat_only
 from .models import ProliphixData, oid_key
-from .schedule import build_schedule_correction
+from .schedule import SCHEDULE_PRESET_LABELS, build_schedule_correction
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,13 +110,44 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
         self._cancel_weekly_schedule_check()
         await super().async_shutdown()
 
+    async def _async_save_schedule_class(self, preset: str) -> None:
+        """Remember the In, Away, or Out status chosen in Home Assistant."""
+        if preset not in SCHEDULE_PRESET_LABELS:
+            return
+        options = dict(get_entry_options(self.config_entry))
+        if options.get(CONF_WEEKLY_SCHEDULE_CLASS) == preset:
+            return
+        options[CONF_WEEKLY_SCHEDULE_CLASS] = preset
+        self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+
+    async def _async_seed_schedule_class(self, data: ProliphixData) -> None:
+        """Store the thermostat status once, when Home Assistant has not chosen one.
+
+        A uniform week is the status. A mixed week uses CurrentClass. This check
+        does not write that value back; later checks do.
+        """
+        class_value = data.weekly_schedule_class
+        if class_value is None:
+            class_value = data.current_class
+        if class_value is None:
+            return
+        preset = CLASS_TO_PRESET.get(class_value)
+        if preset is None:
+            return
+        await self._async_save_schedule_class(preset)
+        _LOGGER.info(
+            "Weekly schedule check: remembered status %s",
+            SCHEDULE_PRESET_LABELS[preset],
+        )
+
     async def _async_enforce_weekly_schedule(self, _now: datetime | None) -> None:
-        """Rewrite period times and setpoints when they differ.
+        """Rewrite period times, setpoints, and occupancy status when they differ.
 
         A match leaves the thermostat alone so it can keep running its schedule.
-        The week class stays with the thermostat card, so In and Out are not
-        written here. HVAC mode, fan, hold, vacation, and the clock are not
-        written here either.
+        The status is the one last chosen in Home Assistant. The first check
+        remembers the thermostat status when Home Assistant has not chosen one,
+        and does not write it back. HVAC mode, fan, hold, vacation, and the
+        clock are not written here.
         """
         options = get_entry_options(self.config_entry)
         if not options.get(CONF_ENFORCE_WEEKLY_SCHEDULE):
@@ -132,8 +165,20 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
         except Exception:
             _LOGGER.exception("Weekly schedule check failed")
             return
+        # Remember before any write so this pass does not push a status that
+        # Home Assistant has not chosen yet.
+        had_saved_status = (
+            options.get(CONF_WEEKLY_SCHEDULE_CLASS) in SCHEDULE_PRESET_LABELS
+        )
+        if not had_saved_status:
+            await self._async_seed_schedule_class(data)
         if correction is None:
-            _LOGGER.info("Weekly schedule check: times and setpoints match")
+            if had_saved_status:
+                _LOGGER.info(
+                    "Weekly schedule check: times, setpoints, and status match"
+                )
+            else:
+                _LOGGER.info("Weekly schedule check: times and setpoints match")
             return
         _LOGGER.info("Weekly schedule check: correcting %s", correction.summary)
         try:
@@ -183,6 +228,9 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
         """Set day-class preset, update UI immediately, refresh in background."""
         await self.client.set_preset(class_value)
         self.async_set_updated_data(self._apply_preset_locally(class_value))
+        preset = CLASS_TO_PRESET.get(class_value)
+        if preset is not None:
+            await self._async_save_schedule_class(preset)
         self.hass.async_create_task(self.async_request_refresh())
 
     async def async_sync_time(self) -> None:

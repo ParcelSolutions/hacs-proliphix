@@ -81,7 +81,7 @@ To change the host or credentials later, open **Settings → Devices & services 
 - **Automatic time sync** — daily clock synchronization with Home Assistant
 - **Heat only** — enable when no cooling or fan is connected; hides cool/fan controls and only uses heat setpoints
 - **Temperature unit** — Fahrenheit or Celsius for the thermostat card and schedule setpoints. Celsius uses 0.5° steps and is saved as the nearest 0.5°F setpoint. The thermostat itself stays in Fahrenheit
-- **Enforce weekly schedule** — keep the morning, day, evening, and night start times and setpoints for each typical day. In, Away, and Out are chosen on the thermostat card. Home Assistant checks every 15 minutes and writes only when the times or setpoints differ, so the thermostat keeps running on its own
+- **Enforce weekly schedule** — keep the morning, day, evening, and night start times and setpoints for each typical day. In, Away, and Out are chosen on the thermostat card. Home Assistant checks every 15 minutes and writes the card's status back when the thermostat differs. It writes times or setpoints only when those differ, so the thermostat keeps running on its own
 
 ## Supported Devices
 

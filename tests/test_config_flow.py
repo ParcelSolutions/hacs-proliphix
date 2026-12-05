@@ -15,6 +15,7 @@ from custom_components.proliphix_plus.const import (
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
     CONF_TEMPERATURE_UNIT,
+    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_PERIOD_START_MINUTES,
     DOMAIN,
     SCHEDULE_PERIODS,
@@ -330,6 +331,29 @@ async def test_options_disabled_keeps_saved_setpoints(hass: HomeAssistant) -> No
     assert result["data"]["home_morn_heat"] == 70
     assert result["data"]["home_morn_start"] == "07:30:00"
     assert result["data"]["away_night_cool"] == 76
+
+
+async def test_options_keep_saved_status(hass: HomeAssistant) -> None:
+    """Saving options keeps the In, Away, or Out status chosen on the card."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            CONF_WEEKLY_SCHEDULE_CLASS: "away",
+            "home_morn_heat": 70,
+        },
+    )
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=False),
+    )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WEEKLY_SCHEDULE_CLASS] == "away"
+    assert result["data"]["home_morn_heat"] == 70
 
 
 async def test_options_prefill_from_thermostat(hass: HomeAssistant) -> None:

@@ -34,6 +34,7 @@ from .const import (
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
     CONF_TEMPERATURE_UNIT,
+    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TEMPERATURE_UNIT,
     DOMAIN,
@@ -400,8 +401,16 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
         return stored
 
     def _keep_saved_setpoints(self) -> None:
-        """Copy previously saved period times and temperatures into the new options."""
+        """Copy the saved status, period times, and temperatures into the new options."""
         saved = self.config_entry.options
+        # The thermostat card chooses In, Away, and Out. Saving setpoints keeps that.
+        if (
+            CONF_WEEKLY_SCHEDULE_CLASS in saved
+            and CONF_WEEKLY_SCHEDULE_CLASS not in self._options
+        ):
+            self._options[CONF_WEEKLY_SCHEDULE_CLASS] = saved[
+                CONF_WEEKLY_SCHEDULE_CLASS
+            ]
         for preset in SCHEDULE_CLASS_ORDER:
             for period_key in SCHEDULE_PERIODS:
                 start_key = schedule_period_start_key(preset, period_key)
