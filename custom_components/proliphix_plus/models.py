@@ -63,7 +63,7 @@ def setback_to_fahrenheit(raw: Any) -> float | None:
 
 def fahrenheit_to_decidegrees(value: float) -> int:
     """Convert Fahrenheit float to Proliphix decidegrees."""
-    return int(round(value * 10))
+    return round(value * 10)
 
 
 def decidegrees_to_celsius(raw: Any) -> float | None:

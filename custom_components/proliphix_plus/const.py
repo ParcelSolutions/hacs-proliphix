@@ -185,6 +185,7 @@ def schedule_cool_oid(class_index: int, period: int) -> str:
     """OID for period cool setback (1-based class and period)."""
     return f"4.4.1.5.{class_index}.{period}"
 
+
 ATTR_FAN = "fan"
 ATTR_RAW_OIDS = "raw_oids"
 

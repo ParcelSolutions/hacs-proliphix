@@ -80,7 +80,7 @@ def _get_coordinator_for_entry(
 
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register Proliphix Plus services."""
-    global SERVICES_REGISTERED  # noqa: PLW0603
+    global SERVICES_REGISTERED
     if SERVICES_REGISTERED:
         return
 

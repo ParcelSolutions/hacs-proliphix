@@ -15,9 +15,9 @@ sys.path.insert(0, str(ROOT))
 
 load_dotenv(ROOT / ".env")
 
-from custom_components.proliphix_plus.api import ProliphixClient  # noqa: E402
-from custom_components.proliphix_plus.models import oid_key  # noqa: E402
-from live_tests.config import load_live_config  # noqa: E402
+from custom_components.proliphix_plus.api import ProliphixClient
+from custom_components.proliphix_plus.models import oid_key
+from live_tests.config import load_live_config
 
 
 async def run_checks() -> None:
