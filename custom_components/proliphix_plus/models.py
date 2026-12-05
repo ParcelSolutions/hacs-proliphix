@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -82,7 +83,50 @@ def decidegrees_to_celsius(raw: Any) -> float | None:
     fahrenheit = decidegrees_to_fahrenheit(raw)
     if fahrenheit is None:
         return None
-    return round((fahrenheit - 32) * 5 / 9, 1)
+    return round(fahrenheit_to_celsius(fahrenheit), 1)
+
+
+def fahrenheit_to_celsius(fahrenheit: float) -> float:
+    """Convert a Fahrenheit temperature to Celsius."""
+    return (fahrenheit - 32) * 5 / 9
+
+
+def celsius_to_fahrenheit(celsius: float) -> float:
+    """Convert a Celsius temperature to Fahrenheit."""
+    return celsius * 9 / 5 + 32
+
+
+def _snap_half_step(value: float, step: float, low: float, high: float) -> float:
+    """Round onto a half-step grid and keep the result inside the device limits."""
+    snapped = math.floor(value / step + 0.5) * step
+    snapped = min(high, max(low, snapped))
+    return round(snapped, 1)
+
+
+def snap_fahrenheit_setpoint(fahrenheit: float) -> float:
+    """Round to the nearest 0.5 F setpoint from 45 to 95."""
+    from .const import SCHEDULE_TEMP_MAX_F, SCHEDULE_TEMP_MIN_F, SCHEDULE_TEMP_STEP_F
+
+    return _snap_half_step(
+        fahrenheit, SCHEDULE_TEMP_STEP_F, SCHEDULE_TEMP_MIN_F, SCHEDULE_TEMP_MAX_F
+    )
+
+
+def display_celsius_setpoint(fahrenheit: float) -> float:
+    """Show a Fahrenheit setpoint on the 0.5 C grid."""
+    from .const import SCHEDULE_TEMP_MAX_C, SCHEDULE_TEMP_MIN_C, SCHEDULE_TEMP_STEP_C
+
+    return _snap_half_step(
+        fahrenheit_to_celsius(fahrenheit),
+        SCHEDULE_TEMP_STEP_C,
+        SCHEDULE_TEMP_MIN_C,
+        SCHEDULE_TEMP_MAX_C,
+    )
+
+
+def celsius_setpoint_to_fahrenheit(celsius: float) -> float:
+    """Convert a 0.5 C setpoint to the nearest 0.5 F setpoint."""
+    return snap_fahrenheit_setpoint(celsius_to_fahrenheit(celsius))
 
 
 @dataclass

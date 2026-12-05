@@ -11,7 +11,12 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import (
+    ATTR_TEMPERATURE,
+    PRECISION_HALVES,
+    PRECISION_TENTHS,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -41,6 +46,12 @@ from .helpers import (
     get_target_temperature,
     heat_only_hvac_modes,
     map_hvac_mode,
+    uses_celsius,
+)
+from .models import (
+    celsius_setpoint_to_fahrenheit,
+    display_celsius_setpoint,
+    fahrenheit_to_celsius,
 )
 
 PRESET_NONE = "none"
@@ -81,14 +92,36 @@ async def async_setup_entry(
 class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
     """Representation of a Proliphix thermostat."""
 
-    _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
-    _attr_precision = PRECISION_TENTHS
     _attr_translation_key = "thermostat"
 
     def __init__(self, coordinator: ProliphixDataUpdateCoordinator) -> None:
         """Initialize climate entity."""
         super().__init__(coordinator)
         self._attr_unique_id = f"{self._entry_id}_climate"
+
+    @property
+    def temperature_unit(self) -> str:
+        """Return the unit selected in options. The device value stays Fahrenheit."""
+        if self._celsius:
+            return UnitOfTemperature.CELSIUS
+        return UnitOfTemperature.FAHRENHEIT
+
+    @property
+    def precision(self) -> float:
+        """Celsius targets move in 0.5 degree steps."""
+        if self._celsius:
+            return PRECISION_HALVES
+        return PRECISION_TENTHS
+
+    @property
+    def target_temperature_step(self) -> float:
+        """Match the precision so the card steps by 0.5 C or 0.1 F."""
+        return self.precision
+
+    @property
+    def _celsius(self) -> bool:
+        """Return True when this thermostat is shown in Celsius."""
+        return uses_celsius(self.coordinator.config_entry)
 
     @property
     def supported_features(self) -> ClimateEntityFeature:
@@ -105,13 +138,16 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
 
     @property
     def current_temperature(self) -> float | None:
-        """Return current temperature."""
-        return self.data.average_temp
+        """Return current temperature in the selected unit."""
+        return self._to_display(self.data.average_temp, setpoint=False)
 
     @property
     def target_temperature(self) -> float | None:
         """Return target temperature based on active mode."""
-        return get_target_temperature(self.data, heat_only=self.heat_only)
+        return self._to_display(
+            get_target_temperature(self.data, heat_only=self.heat_only),
+            setpoint=True,
+        )
 
     @property
     def hvac_action(self) -> HVACAction:
@@ -213,6 +249,9 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
         temperature = kwargs.get(ATTR_TEMPERATURE)
         if temperature is None:
             return
+        # The thermostat stores Fahrenheit. A Celsius target snaps to 0.5 F.
+        if self._celsius:
+            temperature = celsius_setpoint_to_fahrenheit(temperature)
         if self.heat_only:
             await self.coordinator.client.set_temperature(temperature, None)
         else:
@@ -266,3 +305,17 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
         """Turn off HVAC."""
         await self.coordinator.client.set_hvac_mode(HVAC_MODE_OFF)
         await self.coordinator.async_request_refresh()
+
+    def _to_display(self, fahrenheit: float | None, *, setpoint: bool) -> float | None:
+        """Convert a device Fahrenheit reading to the selected unit.
+
+        Current temperature keeps a tenth of a degree. A target sits on the
+        0.5 C grid so it matches the setpoints the card can write.
+        """
+        if fahrenheit is None:
+            return None
+        if not self._celsius:
+            return fahrenheit
+        if setpoint:
+            return display_celsius_setpoint(fahrenheit)
+        return round(fahrenheit_to_celsius(fahrenheit), 1)

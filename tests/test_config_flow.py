@@ -14,10 +14,13 @@ from custom_components.proliphix_plus.const import (
     CONF_ENFORCE_WEEKLY_SCHEDULE,
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
+    CONF_TEMPERATURE_UNIT,
     CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_PERIOD_START_MINUTES,
     DOMAIN,
     SCHEDULE_PERIODS,
+    TEMP_UNIT_CELSIUS,
+    TEMP_UNIT_FAHRENHEIT,
     schedule_period_start_key,
     schedule_setpoint_key,
 )
@@ -193,13 +196,18 @@ async def test_reconfigure_cannot_connect(hass: HomeAssistant) -> None:
 
 
 def _options_input(
-    *, enforce: bool, heat_only: bool = False, week_class: str = "home"
+    *,
+    enforce: bool,
+    heat_only: bool = False,
+    week_class: str = "home",
+    temperature_unit: str = TEMP_UNIT_FAHRENHEIT,
 ) -> dict:
     """Return the first options step."""
     return {
         CONF_SCAN_INTERVAL: 60,
         CONF_AUTO_TIME_SYNC: False,
         CONF_HEAT_ONLY: heat_only,
+        CONF_TEMPERATURE_UNIT: temperature_unit,
         CONF_ENFORCE_WEEKLY_SCHEDULE: enforce,
         CONF_WEEKLY_SCHEDULE_CLASS: week_class,
     }
@@ -228,7 +236,12 @@ async def test_options_form_shows_schedule_fields(hass: HomeAssistant) -> None:
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "init"
     assert CONF_ENFORCE_WEEKLY_SCHEDULE in result["data_schema"].schema
+    assert CONF_TEMPERATURE_UNIT in result["data_schema"].schema
     assert CONF_WEEKLY_SCHEDULE_CLASS in result["data_schema"].schema
+    assert (
+        _suggested_value(result["data_schema"], CONF_TEMPERATURE_UNIT)
+        == TEMP_UNIT_FAHRENHEIT
+    )
     assert _suggested_value(result["data_schema"], CONF_WEEKLY_SCHEDULE_CLASS) == "home"
     assert (
         _suggested_value(result["data_schema"], CONF_ENFORCE_WEEKLY_SCHEDULE) is False
@@ -373,3 +386,39 @@ async def test_options_rejects_period_times_out_of_order(hass: HomeAssistant) ->
     assert result["step_id"] == "setpoints_home"
     assert result["errors"]["base"] == "period_order"
     assert _suggested_value(result["data_schema"], "home_day_start") == "05:00:00"
+
+
+def _celsius_setpoint_input(preset: str) -> dict:
+    """Return one typical day with 0.5 C setpoints."""
+    data = _setpoint_input(preset)
+    for period in SCHEDULE_PERIODS:
+        data[schedule_setpoint_key(preset, period, heat=True)] = 20.5
+        data[schedule_setpoint_key(preset, period, heat=False)] = 23.5
+    return data
+
+
+async def test_options_celsius_setpoints_store_fahrenheit(hass: HomeAssistant) -> None:
+    """Celsius schedule fields use 0.5 steps and save the nearest 0.5 F setpoint."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _options_input(enforce=True, temperature_unit=TEMP_UNIT_CELSIUS),
+    )
+
+    assert result["step_id"] == "setpoints_home"
+    assert _suggested_value(result["data_schema"], "home_morn_heat") == 20.0
+    assert _suggested_value(result["data_schema"], "home_morn_cool") == 23.5
+
+    for preset in ("home", "away", "out"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            _celsius_setpoint_input(preset),
+        )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_TEMPERATURE_UNIT] == TEMP_UNIT_CELSIUS
+    assert result["data"]["home_morn_heat"] == 69.0
+    assert result["data"]["out_night_cool"] == 74.5

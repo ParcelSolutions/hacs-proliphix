@@ -18,8 +18,15 @@ CONF_PASSWORD = "password"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_AUTO_TIME_SYNC = "auto_time_sync"
 CONF_HEAT_ONLY = "heat_only"
+CONF_TEMPERATURE_UNIT = "temperature_unit"
 CONF_ENFORCE_WEEKLY_SCHEDULE = "enforce_weekly_schedule"
 CONF_WEEKLY_SCHEDULE_CLASS = "weekly_schedule_class"
+
+# Stored option values. The thermostat itself always uses Fahrenheit.
+TEMP_UNIT_FAHRENHEIT = "fahrenheit"
+TEMP_UNIT_CELSIUS = "celsius"
+TEMPERATURE_UNITS: tuple[str, ...] = (TEMP_UNIT_FAHRENHEIT, TEMP_UNIT_CELSIUS)
+DEFAULT_TEMPERATURE_UNIT = TEMP_UNIT_FAHRENHEIT
 
 DEFAULT_SCAN_INTERVAL = 60
 MIN_SCAN_INTERVAL = 30
@@ -42,6 +49,10 @@ SETPOINT_MATCH_TOLERANCE_F = 0.1
 SCHEDULE_TEMP_MIN_F = 45.0
 SCHEDULE_TEMP_MAX_F = 95.0
 SCHEDULE_TEMP_STEP_F = 0.5
+# Same device limits, shown on a 0.5 C grid. 45 F is 7.2 C and 95 F is 35 C.
+SCHEDULE_TEMP_MIN_C = 7.0
+SCHEDULE_TEMP_MAX_C = 35.0
+SCHEDULE_TEMP_STEP_C = 0.5
 WEEKLY_SCHEDULE_CHECK_MINUTES = 15
 
 TIMEOUT = 5

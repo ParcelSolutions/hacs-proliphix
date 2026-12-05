@@ -33,19 +33,30 @@ from .const import (
     CONF_ENFORCE_WEEKLY_SCHEDULE,
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
+    CONF_TEMPERATURE_UNIT,
     CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_TEMPERATURE_UNIT,
     DOMAIN,
     MIN_SCAN_INTERVAL,
     SCHEDULE_CLASS_ORDER,
     SCHEDULE_PERIODS,
+    SCHEDULE_TEMP_MAX_C,
     SCHEDULE_TEMP_MAX_F,
+    SCHEDULE_TEMP_MIN_C,
     SCHEDULE_TEMP_MIN_F,
+    SCHEDULE_TEMP_STEP_C,
     SCHEDULE_TEMP_STEP_F,
+    TEMP_UNIT_CELSIUS,
+    TEMPERATURE_UNITS,
     schedule_period_start_key,
     schedule_setpoint_key,
 )
-from .models import ProliphixData
+from .models import (
+    ProliphixData,
+    celsius_setpoint_to_fahrenheit,
+    display_celsius_setpoint,
+)
 from .schedule import (
     iter_schedule_setpoints,
     period_starts_in_order,
@@ -198,13 +209,35 @@ class ProliphixPlusConfigFlow(ConfigFlow, domain=DOMAIN):
 
 _PERIOD_START_SELECTOR = TimeSelector()
 
-_SETPOINT_SELECTOR = NumberSelector(
-    NumberSelectorConfig(
-        min=SCHEDULE_TEMP_MIN_F,
-        max=SCHEDULE_TEMP_MAX_F,
-        step=SCHEDULE_TEMP_STEP_F,
-        unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
-        mode=NumberSelectorMode.BOX,
+
+def _setpoint_selector(celsius: bool) -> NumberSelector:
+    """Return the temperature box for the unit selected on the first step."""
+    if celsius:
+        return NumberSelector(
+            NumberSelectorConfig(
+                min=SCHEDULE_TEMP_MIN_C,
+                max=SCHEDULE_TEMP_MAX_C,
+                step=SCHEDULE_TEMP_STEP_C,
+                unit_of_measurement=UnitOfTemperature.CELSIUS,
+                mode=NumberSelectorMode.BOX,
+            )
+        )
+    return NumberSelector(
+        NumberSelectorConfig(
+            min=SCHEDULE_TEMP_MIN_F,
+            max=SCHEDULE_TEMP_MAX_F,
+            step=SCHEDULE_TEMP_STEP_F,
+            unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
+            mode=NumberSelectorMode.BOX,
+        )
+    )
+
+
+_TEMPERATURE_UNIT_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(TEMPERATURE_UNITS),
+        translation_key="temperature_unit",
+        mode=SelectSelectorMode.DROPDOWN,
     )
 )
 
@@ -251,6 +284,7 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
                         ),
                         vol.Required(CONF_AUTO_TIME_SYNC): bool,
                         vol.Required(CONF_HEAT_ONLY): bool,
+                        vol.Required(CONF_TEMPERATURE_UNIT): _TEMPERATURE_UNIT_SELECTOR,
                         vol.Required(CONF_ENFORCE_WEEKLY_SCHEDULE): bool,
                         vol.Required(CONF_WEEKLY_SCHEDULE_CLASS): _WEEK_CLASS_SELECTOR,
                     }
@@ -261,6 +295,9 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
                     ),
                     CONF_AUTO_TIME_SYNC: options.get(CONF_AUTO_TIME_SYNC, False),
                     CONF_HEAT_ONLY: options.get(CONF_HEAT_ONLY, False),
+                    CONF_TEMPERATURE_UNIT: options.get(
+                        CONF_TEMPERATURE_UNIT, DEFAULT_TEMPERATURE_UNIT
+                    ),
                     CONF_ENFORCE_WEEKLY_SCHEDULE: options.get(
                         CONF_ENFORCE_WEEKLY_SCHEDULE, False
                     ),
@@ -300,7 +337,7 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
                     data_schema=self._setpoint_schema(preset, user_input),
                     errors={"base": "period_order"},
                 )
-            self._options.update(user_input)
+            self._options.update(self._stored_setpoints(preset, user_input))
             if preset == "home":
                 return await self.async_step_setpoints_away()
             if preset == "away":
@@ -319,6 +356,8 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
         options = self.config_entry.options
         data = self._thermostat_data()
         heat_only = bool(self._options.get(CONF_HEAT_ONLY))
+        celsius = self._options.get(CONF_TEMPERATURE_UNIT) == TEMP_UNIT_CELSIUS
+        setpoint_selector = _setpoint_selector(celsius)
         entered = submitted or {}
         fields: dict[Any, Any] = {}
         suggested: dict[str, Any] = {}
@@ -329,20 +368,49 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
                 options, data, preset, period_index
             )
             heat_key = schedule_setpoint_key(preset, period_key, heat=True)
-            fields[vol.Required(heat_key)] = _SETPOINT_SELECTOR
+            fields[vol.Required(heat_key)] = setpoint_selector
             suggested[heat_key] = entered.get(
                 heat_key,
-                suggested_setpoint(options, data, preset, period_index, heat=True),
+                self._display_setpoint(
+                    suggested_setpoint(options, data, preset, period_index, heat=True)
+                ),
             )
             if heat_only:
                 continue
             cool_key = schedule_setpoint_key(preset, period_key, heat=False)
-            fields[vol.Required(cool_key)] = _SETPOINT_SELECTOR
+            fields[vol.Required(cool_key)] = setpoint_selector
             suggested[cool_key] = entered.get(
                 cool_key,
-                suggested_setpoint(options, data, preset, period_index, heat=False),
+                self._display_setpoint(
+                    suggested_setpoint(options, data, preset, period_index, heat=False)
+                ),
             )
         return self.add_suggested_values_to_schema(vol.Schema(fields), suggested)
+
+    def _display_setpoint(self, fahrenheit: float) -> float:
+        """Return a stored Fahrenheit setpoint in the unit the form is using."""
+        if self._options.get(CONF_TEMPERATURE_UNIT) == TEMP_UNIT_CELSIUS:
+            return display_celsius_setpoint(fahrenheit)
+        return fahrenheit
+
+    def _stored_setpoints(
+        self, preset: str, user_input: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Store temperatures as Fahrenheit. Celsius snaps to the nearest 0.5 F."""
+        stored = dict(user_input)
+        if self._options.get(CONF_TEMPERATURE_UNIT) != TEMP_UNIT_CELSIUS:
+            return stored
+        for period_key in SCHEDULE_PERIODS:
+            for heat in (True, False):
+                key = schedule_setpoint_key(preset, period_key, heat=heat)
+                raw = stored.get(key)
+                if isinstance(raw, bool) or raw is None or raw == "":
+                    continue
+                try:
+                    stored[key] = celsius_setpoint_to_fahrenheit(float(raw))
+                except (TypeError, ValueError):
+                    continue
+        return stored
 
     def _keep_saved_setpoints(self) -> None:
         """Copy previously saved period times and temperatures into the new options."""

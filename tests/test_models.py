@@ -2,8 +2,10 @@
 
 from custom_components.proliphix_plus.models import (
     ProliphixData,
+    celsius_setpoint_to_fahrenheit,
     decidegrees_to_celsius,
     decidegrees_to_fahrenheit,
+    display_celsius_setpoint,
     fahrenheit_to_decidegrees,
     flatten_response,
     int_or_none,
@@ -78,6 +80,16 @@ def test_decidegrees_to_celsius() -> None:
     """Test temperature conversion to Celsius."""
     # 720 decidegrees = 72F = 22.2C
     assert decidegrees_to_celsius("720") == 22.2
+
+
+def test_celsius_setpoint_snaps_to_nearest_fahrenheit() -> None:
+    """A 0.5 C setpoint stores the nearest 0.5 F setpoint."""
+    assert display_celsius_setpoint(68.0) == 20.0
+    assert display_celsius_setpoint(74.0) == 23.5
+    assert celsius_setpoint_to_fahrenheit(20.0) == 68.0
+    assert celsius_setpoint_to_fahrenheit(20.5) == 69.0
+    assert celsius_setpoint_to_fahrenheit(7.0) == 45.0
+    assert celsius_setpoint_to_fahrenheit(35.0) == 95.0
 
 
 def test_fahrenheit_to_decidegrees() -> None:

@@ -7,6 +7,8 @@ from homeassistant.config_entries import ConfigEntry
 
 from .const import (
     CONF_HEAT_ONLY,
+    CONF_TEMPERATURE_UNIT,
+    DEFAULT_TEMPERATURE_UNIT,
     HVAC_MODE_AUTO,
     HVAC_MODE_COOL,
     HVAC_MODE_HEAT,
@@ -16,6 +18,8 @@ from .const import (
     HVAC_STATE_HEATING,
     HVAC_STATE_HEATING_2,
     HVAC_STATE_HEATING_3,
+    TEMP_UNIT_CELSIUS,
+    TEMPERATURE_UNITS,
 )
 from .models import ProliphixData
 
@@ -28,6 +32,19 @@ def get_entry_options(entry: ConfigEntry) -> dict:
 def is_heat_only(entry: ConfigEntry) -> bool:
     """Return True when the install is configured for heat-only operation."""
     return bool(get_entry_options(entry).get(CONF_HEAT_ONLY, False))
+
+
+def temperature_unit(entry: ConfigEntry) -> str:
+    """Return the configured display unit, falling back to Fahrenheit."""
+    unit = get_entry_options(entry).get(CONF_TEMPERATURE_UNIT, DEFAULT_TEMPERATURE_UNIT)
+    if unit not in TEMPERATURE_UNITS:
+        return DEFAULT_TEMPERATURE_UNIT
+    return unit
+
+
+def uses_celsius(entry: ConfigEntry) -> bool:
+    """Return True when temperatures are shown and entered in Celsius."""
+    return temperature_unit(entry) == TEMP_UNIT_CELSIUS
 
 
 def heat_only_hvac_modes() -> list[HVACMode]:
