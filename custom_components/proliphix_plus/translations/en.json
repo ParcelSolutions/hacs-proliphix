@@ -31,6 +31,9 @@
     }
   },
   "options": {
+    "error": {
+      "period_order": "Morning, day, evening, and night must start later in the day, in that order."
+    },
     "step": {
       "init": {
         "title": "Proliphix Plus options",
@@ -59,9 +62,6 @@
           "home_eve_cool": "Evening cool",
           "home_night_heat": "Night heat",
           "home_night_cool": "Night cool"
-        },
-        "error": {
-          "period_order": "Morning, day, evening, and night must start later in the day, in that order."
         }
       },
       "setpoints_away": {
@@ -80,9 +80,6 @@
           "away_eve_cool": "Evening cool",
           "away_night_heat": "Night heat",
           "away_night_cool": "Night cool"
-        },
-        "error": {
-          "period_order": "Morning, day, evening, and night must start later in the day, in that order."
         }
       },
       "setpoints_out": {
@@ -101,9 +98,6 @@
           "out_eve_cool": "Evening cool",
           "out_night_heat": "Night heat",
           "out_night_cool": "Night cool"
-        },
-        "error": {
-          "period_order": "Morning, day, evening, and night must start later in the day, in that order."
         }
       }
     }
