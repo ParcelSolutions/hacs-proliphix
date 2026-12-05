@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import (
     ProliphixAuthError,
@@ -76,7 +77,8 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
             self.last_error = str(err)
             raise UpdateFailed(f"Unexpected error: {err}") from err
 
-        self.last_successful_sync = datetime.now()
+        # A timestamp sensor rejects a naive clock. This is Home Assistant's time.
+        self.last_successful_sync = dt_util.now()
         self.last_error = None
 
         # Optional auto time sync if drift > 60 seconds

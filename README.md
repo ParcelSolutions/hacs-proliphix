@@ -131,7 +131,8 @@ Run tests and lint (Python **3.14** required for current Home Assistant / phacc)
 ```bash
 # optional: uv python install 3.14 && uv venv .venv --python 3.14 && source .venv/bin/activate
 pip install -r requirements_test.txt
-pytest tests -v                              # unit tests (HA Core via pytest-homeassistant-custom-component)
+pip install --upgrade homeassistant==2026.12.0  # native climate temperatures; the plugin still pins 2026.10
+python scripts/run_pytest.py tests -v        # imports Home Assistant before pytest
 python3 -m live_tests.run_live            # live thermostat checks (uses .env)
 ruff check custom_components tests live_tests
 ```
