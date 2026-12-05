@@ -7,6 +7,8 @@ alwaysApply: true
 
 A push to `development` runs [`.github/workflows/release.yml`](.github/workflows/release.yml). When checks pass, [`scripts/next_version.py`](scripts/next_version.py) reads commits in `origin/main..HEAD`, writes one new `version` in `custom_components/proliphix_plus/manifest.json`, commits `chore(release): X.Y.Z`, pushes that commit to `development` and `main`, and tags `vX.Y.Z`. HACS shows that tag, so the manifest and the tag stay the same number.
 
+HACS lists the release as `vX.Y.Z - <title>` plus the notes. The workflow builds that title and those notes from the commit subjects in the range, and leaves out `chore(release):`. Write each subject as a sentence a Home Assistant user can read. That sentence is the changelog line. A `chore:`, `ci:`, `test:`, `style:`, or `build:` subject is left out of the notes when the same release also has a user-facing change. On its own, it is still the changelog line.
+
 Do not edit the manifest version. Do not commit `chore(release):`, push `main`, or create the GitHub release. Those belong to the workflow.
 
 The subject line chooses the bump. The highest rank in the range wins, and only that one number changes:

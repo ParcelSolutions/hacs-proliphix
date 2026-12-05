@@ -58,6 +58,10 @@ jobs:
             echo "No releasable commits."
             exit 0
           fi
+          # HACS shows "vX.Y.Z - <title>" and then this body. Write the notes
+          # before the manifest bump so the compare link uses the previous tag.
+          notes_dir="${RUNNER_TEMP}/release-notes"
+          python scripts/next_version.py --changelog-dir "$notes_dir"
           python scripts/next_version.py --write
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -65,4 +69,6 @@ jobs:
           git commit -m "chore(release): ${new}"
           git push origin HEAD:development
           git push origin HEAD:main
-          gh release create "v${new}" --target main --title "${new}" --generate-notes
+          gh release create "v${new}" --target main \
+            --title "$(cat "$notes_dir/title.txt")" \
+            --notes-file "$notes_dir/notes.md"
