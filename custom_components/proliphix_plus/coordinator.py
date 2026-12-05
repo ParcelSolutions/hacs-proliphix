@@ -19,10 +19,8 @@ from .api import (
 from .const import (
     CONF_AUTO_TIME_SYNC,
     CONF_ENFORCE_WEEKLY_SCHEDULE,
-    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    PRESET_TO_CLASS,
     WEEKLY_SCHEDULE_CHECK_MINUTES,
     WEEKLY_SCHEDULE_OIDS,
 )
@@ -111,10 +109,12 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
         await super().async_shutdown()
 
     async def _async_enforce_weekly_schedule(self, _now: datetime | None) -> None:
-        """Rewrite the week class, period times, and setpoints when they differ.
+        """Rewrite period times and setpoints when they differ.
 
         A match leaves the thermostat alone so it can keep running its schedule.
-        HVAC mode, fan, hold, vacation, and the clock are not written here.
+        The week class stays with the thermostat card, so In and Out are not
+        written here. HVAC mode, fan, hold, vacation, and the clock are not
+        written here either.
         """
         options = get_entry_options(self.config_entry)
         if not options.get(CONF_ENFORCE_WEEKLY_SCHEDULE):
@@ -123,12 +123,6 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
         if data is None:
             _LOGGER.warning("Weekly schedule check skipped: no thermostat data")
             return
-        class_name = options.get(CONF_WEEKLY_SCHEDULE_CLASS)
-        if class_name not in PRESET_TO_CLASS:
-            _LOGGER.warning(
-                "Weekly schedule check: week class %r is not In, Away, or Out",
-                class_name,
-            )
         try:
             correction = build_schedule_correction(
                 data,
@@ -139,8 +133,7 @@ class ProliphixDataUpdateCoordinator(DataUpdateCoordinator[ProliphixData]):
             _LOGGER.exception("Weekly schedule check failed")
             return
         if correction is None:
-            if class_name in PRESET_TO_CLASS:
-                _LOGGER.info("Weekly schedule check: class, times, and setpoints match")
+            _LOGGER.info("Weekly schedule check: times and setpoints match")
             return
         _LOGGER.info("Weekly schedule check: correcting %s", correction.summary)
         try:

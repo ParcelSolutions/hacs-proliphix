@@ -99,8 +99,8 @@ def test_tenth_degree_difference_matches() -> None:
     assert correction is None
 
 
-def test_one_wrong_weekday_sets_all_seven_days() -> None:
-    """A single wrong day rewrites the whole week class."""
+def test_wrong_weekday_is_left_for_the_thermostat_card() -> None:
+    """In, Away, and Out are not rewritten when a weekday differs."""
     data = schedule_data(
         overrides={oid_key(WEEKLY_SCHEDULE_OIDS[1]): "3"},
     )
@@ -109,17 +109,11 @@ def test_one_wrong_weekday_sets_all_seven_days() -> None:
         schedule_options(day_class="home"),
         heat_only=False,
     )
-    assert correction is not None
-    assert set(correction.payload) == set(WEEKLY_SCHEDULE_OIDS) | {"4.1.11", "4.1.9"}
-    assert correction.payload["4.1.11"] == 1
-    assert all(correction.payload[oid] == "1" for oid in WEEKLY_SCHEDULE_OIDS)
-    assert "4.1.9" not in WEEKLY_SCHEDULE_OIDS
-    assert "class mixed -> In, all 7 days" in correction.summary
-    assert "2.5.1" not in correction.payload
+    assert correction is None
 
 
 def test_one_wrong_period_includes_only_that_oid() -> None:
-    """A single setpoint change does not rewrite the week class."""
+    """A single setpoint change writes that period only."""
     data = schedule_data(
         overrides={oid_key(schedule_heat_oid(1, 1)): "600"},
     )

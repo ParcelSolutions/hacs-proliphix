@@ -19,6 +19,8 @@ CONF_AUTO_TIME_SYNC = "auto_time_sync"
 CONF_HEAT_ONLY = "heat_only"
 CONF_TEMPERATURE_UNIT = "temperature_unit"
 CONF_ENFORCE_WEEKLY_SCHEDULE = "enforce_weekly_schedule"
+# Older options may still store this. The schedule check ignores it so
+# In and Out stay on the thermostat card.
 CONF_WEEKLY_SCHEDULE_CLASS = "weekly_schedule_class"
 
 # Stored option values. The thermostat itself always uses Fahrenheit.

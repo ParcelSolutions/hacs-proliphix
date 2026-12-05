@@ -15,7 +15,6 @@ from custom_components.proliphix_plus.const import (
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
     CONF_TEMPERATURE_UNIT,
-    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_PERIOD_START_MINUTES,
     DOMAIN,
     SCHEDULE_PERIODS,
@@ -199,7 +198,6 @@ def _options_input(
     *,
     enforce: bool,
     heat_only: bool = False,
-    week_class: str = "home",
     temperature_unit: str = TEMP_UNIT_FAHRENHEIT,
 ) -> dict:
     """Return the first options step."""
@@ -209,7 +207,6 @@ def _options_input(
         CONF_HEAT_ONLY: heat_only,
         CONF_TEMPERATURE_UNIT: temperature_unit,
         CONF_ENFORCE_WEEKLY_SCHEDULE: enforce,
-        CONF_WEEKLY_SCHEDULE_CLASS: week_class,
     }
 
 
@@ -227,7 +224,7 @@ def _setpoint_input(preset: str, *, heat_only: bool = False) -> dict:
 
 
 async def test_options_form_shows_schedule_fields(hass: HomeAssistant) -> None:
-    """The options form offers the week class and enforcement toggle."""
+    """The options form offers enforcement and leaves In and Out on the card."""
     entry = _entry()
     entry.add_to_hass(hass)
 
@@ -237,12 +234,11 @@ async def test_options_form_shows_schedule_fields(hass: HomeAssistant) -> None:
     assert result["step_id"] == "init"
     assert CONF_ENFORCE_WEEKLY_SCHEDULE in result["data_schema"].schema
     assert CONF_TEMPERATURE_UNIT in result["data_schema"].schema
-    assert CONF_WEEKLY_SCHEDULE_CLASS in result["data_schema"].schema
+    assert "weekly_schedule_class" not in result["data_schema"].schema
     assert (
         _suggested_value(result["data_schema"], CONF_TEMPERATURE_UNIT)
         == TEMP_UNIT_FAHRENHEIT
     )
-    assert _suggested_value(result["data_schema"], CONF_WEEKLY_SCHEDULE_CLASS) == "home"
     assert (
         _suggested_value(result["data_schema"], CONF_ENFORCE_WEEKLY_SCHEDULE) is False
     )
@@ -256,7 +252,7 @@ async def test_options_setpoint_steps_when_enforced(hass: HomeAssistant) -> None
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        _options_input(enforce=True, week_class="away"),
+        _options_input(enforce=True),
     )
     assert result["step_id"] == "setpoints_home"
     assert "home_morn_start" in result["data_schema"].schema
@@ -285,7 +281,7 @@ async def test_options_setpoint_steps_when_enforced(hass: HomeAssistant) -> None
     )
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_WEEKLY_SCHEDULE_CLASS] == "away"
+    assert "weekly_schedule_class" not in result["data"]
     assert result["data"][CONF_ENFORCE_WEEKLY_SCHEDULE] is True
     assert result["data"]["home_morn_heat"] == 68
     assert result["data"]["home_morn_start"] == "06:00:00"
@@ -325,12 +321,12 @@ async def test_options_disabled_keeps_saved_setpoints(hass: HomeAssistant) -> No
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        _options_input(enforce=False, week_class="out"),
+        _options_input(enforce=False),
     )
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_ENFORCE_WEEKLY_SCHEDULE] is False
-    assert result["data"][CONF_WEEKLY_SCHEDULE_CLASS] == "out"
+    assert "weekly_schedule_class" not in result["data"]
     assert result["data"]["home_morn_heat"] == 70
     assert result["data"]["home_morn_start"] == "07:30:00"
     assert result["data"]["away_night_cool"] == 76
@@ -350,11 +346,11 @@ async def test_options_prefill_from_thermostat(hass: HomeAssistant) -> None:
     )()
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert _suggested_value(result["data_schema"], CONF_WEEKLY_SCHEDULE_CLASS) == "away"
+    assert "weekly_schedule_class" not in result["data_schema"].schema
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        _options_input(enforce=True, week_class="away"),
+        _options_input(enforce=True),
     )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],

@@ -34,7 +34,6 @@ from .const import (
     CONF_HEAT_ONLY,
     CONF_SCAN_INTERVAL,
     CONF_TEMPERATURE_UNIT,
-    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TEMPERATURE_UNIT,
     DOMAIN,
@@ -62,7 +61,6 @@ from .schedule import (
     period_starts_in_order,
     suggested_period_start,
     suggested_setpoint,
-    suggested_week_class,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -241,14 +239,6 @@ _TEMPERATURE_UNIT_SELECTOR = SelectSelector(
     )
 )
 
-_WEEK_CLASS_SELECTOR = SelectSelector(
-    SelectSelectorConfig(
-        options=list(SCHEDULE_CLASS_ORDER),
-        translation_key="day_class",
-        mode=SelectSelectorMode.DROPDOWN,
-    )
-)
-
 
 class ProliphixPlusOptionsFlow(OptionsFlow):
     """Handle options flow."""
@@ -272,7 +262,6 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
             return await self.async_step_setpoints_home()
 
         options = self.config_entry.options
-        data = self._thermostat_data()
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
@@ -286,7 +275,6 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
                         vol.Required(CONF_HEAT_ONLY): bool,
                         vol.Required(CONF_TEMPERATURE_UNIT): _TEMPERATURE_UNIT_SELECTOR,
                         vol.Required(CONF_ENFORCE_WEEKLY_SCHEDULE): bool,
-                        vol.Required(CONF_WEEKLY_SCHEDULE_CLASS): _WEEK_CLASS_SELECTOR,
                     }
                 ),
                 {
@@ -301,7 +289,6 @@ class ProliphixPlusOptionsFlow(OptionsFlow):
                     CONF_ENFORCE_WEEKLY_SCHEDULE: options.get(
                         CONF_ENFORCE_WEEKLY_SCHEDULE, False
                     ),
-                    CONF_WEEKLY_SCHEDULE_CLASS: suggested_week_class(options, data),
                 },
             ),
         )

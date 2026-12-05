@@ -1,9 +1,9 @@
 """Schedule helpers for Proliphix Plus.
 
-Home Assistant can store one week class (In, Away, or Out for all seven days),
-the start time of each period, and the period setpoints for each typical day.
-The coordinator compares that stored schedule with the thermostat and writes
-only the values that differ.
+Home Assistant stores the start time of each period and the period setpoints
+for each typical day. The coordinator compares that stored schedule with the
+thermostat and writes only the values that differ. In, Away, and Out are chosen
+on the thermostat card, so the check does not rewrite the week class.
 
 Upload and download of a full schedule file are still unimplemented.
 """
@@ -18,18 +18,14 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
-    CLASS_TO_PRESET,
-    CONF_WEEKLY_SCHEDULE_CLASS,
     DEFAULT_PERIOD_START_MINUTES,
     DEFAULT_SCHEDULE_COOL_F,
     DEFAULT_SCHEDULE_HEAT_F,
     PERIOD_START_MAX_MINUTE,
-    PRESET_TO_CLASS,
     PRESET_TO_SCHEDULE_CLASS,
     SCHEDULE_CLASS_ORDER,
     SCHEDULE_PERIODS,
     SETPOINT_MATCH_TOLERANCE_F,
-    WEEKLY_SCHEDULE_OIDS,
     schedule_cool_oid,
     schedule_heat_oid,
     schedule_period_start_key,
@@ -57,7 +53,7 @@ SCHEDULE_PERIOD_LABELS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class ScheduleCorrection:
-    """OID write that restores the configured class, times, and setpoints."""
+    """OID write that restores the configured period times and setpoints."""
 
     payload: dict[str, Any]
     summary: str
@@ -73,16 +69,6 @@ def iter_schedule_setpoints(*, heat_only: bool) -> Iterator[tuple[str, int, str,
             yield preset, period_index, period_key, True
             if not heat_only:
                 yield preset, period_index, period_key, False
-
-
-def suggested_week_class(options: Mapping[str, Any], data: ProliphixData | None) -> str:
-    """Return the week class to show in the options form."""
-    saved = options.get(CONF_WEEKLY_SCHEDULE_CLASS)
-    if isinstance(saved, str) and saved in PRESET_TO_CLASS:
-        return saved
-    if data is not None and data.weekly_schedule_class in CLASS_TO_PRESET:
-        return CLASS_TO_PRESET[data.weekly_schedule_class]
-    return "home"
 
 
 def suggested_setpoint(
@@ -180,28 +166,15 @@ def build_schedule_correction(
     *,
     heat_only: bool,
 ) -> ScheduleCorrection | None:
-    """Build one write when the week class, period times, or setpoints differ.
+    """Build one write when period times or setpoints differ.
 
     Returns None when the thermostat already matches. The payload never includes
-    the clock, HVAC mode, fan, hold, or vacation. A class change sets all seven
-    days, the same way set_preset does, plus CurrentClass so the thermostat
-    follows that class. Time and setpoint changes include only the periods that
-    differ.
+    the week class, clock, HVAC mode, fan, hold, or vacation. In, Away, and Out
+    stay under the thermostat card. Time and setpoint changes include only the
+    periods that differ.
     """
     payload: dict[str, Any] = {}
     parts: list[str] = []
-
-    wanted_name = options.get(CONF_WEEKLY_SCHEDULE_CLASS)
-    wanted_class = (
-        PRESET_TO_CLASS.get(wanted_name) if isinstance(wanted_name, str) else None
-    )
-    if wanted_class is not None and _week_class_differs(data, wanted_class):
-        for oid in WEEKLY_SCHEDULE_OIDS:
-            payload[oid] = str(wanted_class)
-        payload["4.1.11"] = wanted_class
-        current_label = _current_class_label(data.weekly_day_classes)
-        wanted_label = SCHEDULE_PRESET_LABELS[wanted_name]
-        parts.append(f"class {current_label} -> {wanted_label}, all 7 days")
 
     for preset, period_index, period_key, heat in iter_schedule_setpoints(
         heat_only=heat_only
@@ -247,31 +220,9 @@ def build_schedule_correction(
 
     if not payload:
         return None
-    # Commit once, whether the class, the times, the setpoints, or all of them changed.
+    # Commit once, whether the times, the setpoints, or both changed.
     payload["4.1.9"] = "1"
     return ScheduleCorrection(payload=payload, summary="; ".join(parts))
-
-
-def _week_class_differs(data: ProliphixData, wanted_class: int) -> bool:
-    """Return True when any weekday is missing or not the configured class."""
-    classes = data.weekly_day_classes
-    return len(classes) != 7 or any(value != wanted_class for value in classes)
-
-
-def _current_class_label(classes: list[int | None]) -> str:
-    """Describe the class currently stored for the week."""
-    names: list[str | None] = []
-    for value in classes:
-        if value in CLASS_TO_PRESET:
-            names.append(SCHEDULE_PRESET_LABELS[CLASS_TO_PRESET[value]])
-        else:
-            names.append(None)
-    if not names or all(name is None for name in names):
-        return "unset"
-    first = names[0]
-    if first is not None and all(name == first for name in names):
-        return first
-    return "mixed"
 
 
 def _format_clock(minutes: int | None) -> str:

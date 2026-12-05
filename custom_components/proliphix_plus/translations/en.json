@@ -37,14 +37,13 @@
     "step": {
       "init": {
         "title": "Proliphix Plus options",
-        "description": "Choose Fahrenheit or Celsius for the thermostat card and the schedule temperatures. Celsius setpoints use 0.5 degree steps and are stored as the nearest 0.5 degree Fahrenheit setpoint. When weekly schedule enforcement is on, Home Assistant programs one In, Away, or Out class for every day, the start time of each period, and the setpoints for each typical day. It checks every 15 minutes and writes only if the class, times, or setpoints differ, so the thermostat keeps running on its own.",
+        "description": "Choose Fahrenheit or Celsius for the thermostat card and the schedule temperatures. Celsius setpoints use 0.5 degree steps and are stored as the nearest 0.5 degree Fahrenheit setpoint. When weekly schedule enforcement is on, Home Assistant keeps the start time of each period and the setpoints for each typical day. In, Away, and Out are chosen on the thermostat card. It checks every 15 minutes and writes only if the times or setpoints differ, so the thermostat keeps running on its own.",
         "data": {
           "scan_interval": "Poll interval (seconds)",
           "auto_time_sync": "Automatic daily time synchronization",
           "heat_only": "Heat only (no cooling or fan connected)",
           "temperature_unit": "Temperature unit",
-          "enforce_weekly_schedule": "Enforce weekly schedule",
-          "weekly_schedule_class": "Week class"
+          "enforce_weekly_schedule": "Enforce weekly schedule"
         }
       },
       "setpoints_home": {
@@ -108,13 +107,6 @@
       "options": {
         "fahrenheit": "Fahrenheit",
         "celsius": "Celsius"
-      }
-    },
-    "day_class": {
-      "options": {
-        "home": "In",
-        "away": "Away",
-        "out": "Out"
       }
     }
   },

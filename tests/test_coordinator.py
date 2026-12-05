@@ -9,9 +9,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.proliphix_plus.api import ProliphixConnectionError
-from custom_components.proliphix_plus.const import CONF_ENFORCE_WEEKLY_SCHEDULE
+from custom_components.proliphix_plus.const import (
+    CONF_ENFORCE_WEEKLY_SCHEDULE,
+    schedule_heat_oid,
+)
 from custom_components.proliphix_plus.coordinator import ProliphixDataUpdateCoordinator
-from custom_components.proliphix_plus.models import ProliphixData
+from custom_components.proliphix_plus.models import ProliphixData, oid_key
 from tests.test_schedule import schedule_data, schedule_options
 
 
@@ -77,13 +80,13 @@ async def test_schedule_check_skipped_when_disabled(
     assert "Weekly schedule check" not in caplog.text
 
 
-async def test_schedule_check_writes_once_when_class_differs(
+async def test_schedule_check_leaves_the_week_class_alone(
     hass: HomeAssistant,
     mock_entry: ConfigEntry,
     mock_client: MagicMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A class mismatch is corrected with one write and an info log."""
+    """A class chosen on the thermostat card is not written back."""
     mock_entry.options = schedule_options(day_class="home")
     mock_client.write_oids = AsyncMock()
     coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
@@ -94,10 +97,8 @@ async def test_schedule_check_writes_once_when_class_differs(
         await hass.async_block_till_done()
 
     try:
-        mock_client.write_oids.assert_awaited_once()
-        payload = mock_client.write_oids.await_args.args[0]
-        assert payload["4.1.11"] == 1
-        assert "correcting class Away -> In, all 7 days" in caplog.text
+        mock_client.write_oids.assert_not_called()
+        assert "Weekly schedule check: times and setpoints match" in caplog.text
     finally:
         await coordinator.async_shutdown()
 
@@ -118,7 +119,7 @@ async def test_schedule_check_logs_match_without_writing(
         await coordinator._async_enforce_weekly_schedule(None)
 
     mock_client.write_oids.assert_not_called()
-    assert "Weekly schedule check: class, times, and setpoints match" in caplog.text
+    assert "Weekly schedule check: times and setpoints match" in caplog.text
 
 
 async def test_schedule_check_logs_failed_write(
@@ -128,10 +129,12 @@ async def test_schedule_check_logs_failed_write(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed correction is logged and does not raise."""
-    mock_entry.options = schedule_options(day_class="home")
+    mock_entry.options = schedule_options()
     mock_client.write_oids = AsyncMock(side_effect=ProliphixConnectionError("down"))
     coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
-    coordinator.async_set_updated_data(schedule_data(day_class=3))
+    coordinator.async_set_updated_data(
+        schedule_data(overrides={oid_key(schedule_heat_oid(1, 1)): "600"})
+    )
 
     with caplog.at_level(logging.WARNING):
         await coordinator._async_enforce_weekly_schedule(None)
@@ -145,10 +148,12 @@ async def test_schedule_check_starts_when_enforced(
     mock_client: MagicMock,
 ) -> None:
     """Startup runs the check immediately and the listener can be cancelled."""
-    mock_entry.options = schedule_options(day_class="away")
+    mock_entry.options = schedule_options()
     mock_client.write_oids = AsyncMock()
     coordinator = ProliphixDataUpdateCoordinator(hass, mock_client, mock_entry)
-    coordinator.async_set_updated_data(schedule_data(day_class=1))
+    coordinator.async_set_updated_data(
+        schedule_data(overrides={oid_key(schedule_heat_oid(1, 1)): "600"})
+    )
 
     await coordinator.async_setup_weekly_schedule_check()
     await hass.async_block_till_done()
