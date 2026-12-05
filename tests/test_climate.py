@@ -68,11 +68,11 @@ async def test_climate_celsius_converts_and_snaps_target(
     entity = ProliphixClimateEntity(coordinator)
 
     try:
-        assert entity.temperature_unit == UnitOfTemperature.CELSIUS
+        assert entity.native_temperature_unit == UnitOfTemperature.CELSIUS
         assert entity.precision == PRECISION_HALVES
         assert entity.target_temperature_step == PRECISION_HALVES
-        assert entity.current_temperature == 20.5
-        assert entity.target_temperature == 20.0
+        assert entity.native_current_temperature == 20.5
+        assert entity.native_target_temperature == 20.0
         await entity.async_set_temperature(temperature=20.5)
         mock_client.set_temperature.assert_awaited_once_with(69.0, None)
     finally:
@@ -94,9 +94,9 @@ async def test_climate_fahrenheit_is_unchanged(
     entity = ProliphixClimateEntity(coordinator)
 
     try:
-        assert entity.temperature_unit == UnitOfTemperature.FAHRENHEIT
+        assert entity.native_temperature_unit == UnitOfTemperature.FAHRENHEIT
         assert entity.precision == PRECISION_TENTHS
-        assert entity.current_temperature == 68.9
-        assert entity.target_temperature == 68.0
+        assert entity.native_current_temperature == 68.9
+        assert entity.native_target_temperature == 68.0
     finally:
         await coordinator.async_shutdown()

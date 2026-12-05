@@ -100,8 +100,12 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
         self._attr_unique_id = f"{self._entry_id}_climate"
 
     @property
-    def temperature_unit(self) -> str:
-        """Return the unit selected in options. The device value stays Fahrenheit."""
+    def native_temperature_unit(self) -> str:
+        """Return the unit selected in options. The device value stays Fahrenheit.
+
+        Home Assistant converts these native values to the unit configured
+        for the Home Assistant instance.
+        """
         if self._celsius:
             return UnitOfTemperature.CELSIUS
         return UnitOfTemperature.FAHRENHEIT
@@ -137,13 +141,13 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
         return features
 
     @property
-    def current_temperature(self) -> float | None:
-        """Return current temperature in the selected unit."""
+    def native_current_temperature(self) -> float | None:
+        """Return current temperature in the selected native unit."""
         return self._to_display(self.data.average_temp, setpoint=False)
 
     @property
-    def target_temperature(self) -> float | None:
-        """Return target temperature based on active mode."""
+    def native_target_temperature(self) -> float | None:
+        """Return the target temperature in the selected native unit."""
         return self._to_display(
             get_target_temperature(self.data, heat_only=self.heat_only),
             setpoint=True,
@@ -249,7 +253,7 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
         temperature = kwargs.get(ATTR_TEMPERATURE)
         if temperature is None:
             return
-        # The thermostat stores Fahrenheit. A Celsius target snaps to 0.5 F.
+        # The service passes the native unit. A Celsius target snaps to 0.5 F.
         if self._celsius:
             temperature = celsius_setpoint_to_fahrenheit(temperature)
         if self.heat_only:
@@ -307,7 +311,7 @@ class ProliphixClimateEntity(ProliphixEntity, ClimateEntity):
         await self.coordinator.async_request_refresh()
 
     def _to_display(self, fahrenheit: float | None, *, setpoint: bool) -> float | None:
-        """Convert a device Fahrenheit reading to the selected unit.
+        """Convert a device Fahrenheit reading to the selected native unit.
 
         Current temperature keeps a tenth of a degree. A target sits on the
         0.5 C grid so it matches the setpoints the card can write.
