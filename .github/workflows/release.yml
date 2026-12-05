@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    branches: [development]
+
+# GITHUB_TOKEN pushes do not start a new workflow run, so the release
+# commit below cannot publish a second version.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-development
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Lint
+        run: |
+          pip install ruff
+          ruff check custom_components tests live_tests
+          ruff format --check custom_components tests live_tests
+
+      - uses: home-assistant/actions/hassfest@master
+
+      - name: Validate HACS structure
+        run: python scripts/validate_hacs_structure.py
+
+      - name: Test
+        run: |
+          pip install -r requirements_test.txt
+          pytest tests -v
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch origin main development
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/development)" ]; then
+            echo "A newer commit is on development; leaving the release to that run."
+            exit 0
+          fi
+          new="$(python scripts/next_version.py)"
+          if [ -z "$new" ]; then
+            echo "No releasable commits."
+            exit 0
+          fi
+          python scripts/next_version.py --write
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add custom_components/proliphix_plus/manifest.json
+          git commit -m "chore(release): ${new}"
+          git push origin HEAD:development
+          git push origin HEAD:main
+          gh release create "v${new}" --target main --title "${new}" --generate-notes
