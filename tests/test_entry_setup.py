@@ -1,14 +1,11 @@
 """Load the integration once against a mocked thermostat."""
 
 import json
-import time
 from collections.abc import Iterator
-from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.components.climate import ClimateEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
@@ -30,27 +27,6 @@ from custom_components.proliphix_plus.const import (
     WEEKLY_SCHEDULE_OIDS,
 )
 from custom_components.proliphix_plus.models import ProliphixData, oid_key
-
-
-def _debug(
-    hypothesis_id: str, location: str, message: str, data: dict[str, object]
-) -> None:
-    """Append one debug record for the release-job failure."""
-    # region agent log
-    payload = {
-        "sessionId": "e40d70",
-        "runId": "post-fix",
-        "hypothesisId": hypothesis_id,
-        "location": location,
-        "message": message,
-        "data": data,
-        "timestamp": int(time.time() * 1000),
-    }
-    path = Path(__file__).resolve().parents[1] / "debug-e40d70.log"
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload) + "\n")
-    # endregion
-
 
 _PRESET_LABELS = json.loads(
     (
@@ -116,57 +92,13 @@ async def _async_setup(
         "custom_components.proliphix_plus.ProliphixClient",
         return_value=client,
     ):
-        loaded = await hass.config_entries.async_setup(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-    registry = er.async_get(hass)
-    # region agent log
-    _debug(
-        "A",
-        "tests/test_entry_setup.py:_async_setup",
-        "config entry finished loading",
-        {
-            "loaded": loaded,
-            "ha_version": version("homeassistant"),
-            "has_native_temperature_unit": hasattr(
-                ClimateEntity, "native_temperature_unit"
-            ),
-            "climate_defines_temperature_unit": "temperature_unit"
-            in ClimateEntity.__dict__,
-            "entities": [
-                {
-                    "domain": item.domain,
-                    "unique_id": item.unique_id,
-                    "entity_id": item.entity_id,
-                }
-                for item in registry.entities.values()
-            ],
-        },
-    )
-    # endregion
-    assert loaded
 
 
 def _entity_id(hass: HomeAssistant, domain: Platform, unique_id: str) -> str:
     """Return the entity id registered for this thermostat."""
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(domain, DOMAIN, unique_id)
-    # region agent log
-    _debug(
-        "B",
-        "tests/test_entry_setup.py:_entity_id",
-        "entity lookup",
-        {
-            "domain": domain,
-            "unique_id": unique_id,
-            "entity_id": entity_id,
-            "same_domain": [
-                item.unique_id
-                for item in registry.entities.values()
-                if item.domain == domain
-            ],
-        },
-    )
-    # endregion
+    entity_id = er.async_get(hass).async_get_entity_id(domain, DOMAIN, unique_id)
     assert entity_id is not None
     return entity_id
 
