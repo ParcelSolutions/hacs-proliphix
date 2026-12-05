@@ -9,7 +9,7 @@ A modern Home Assistant HACS integration for **Proliphix thermostats**, providin
 - **Time synchronization** — sync thermostat clock with Home Assistant
 - **Vacation & Away mode** — configure and toggle from HA
 - **Sensors** — indoor/outdoor temp, humidity, runtime, uptime, model, and more
-- **Switches, buttons, numbers** — full thermostat control from the UI
+- **Switches and buttons** — hold, vacation, time sync, refresh, and reboot from the UI
 - **Services** — time sync, presets, schedule resume, refresh, reboot
 - **Diagnostics** — download device and integration diagnostics
 - **100% local** — no cloud required

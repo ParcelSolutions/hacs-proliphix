@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import ProliphixClient
@@ -17,8 +18,34 @@ from .services import async_setup_services
 _LOGGER = logging.getLogger(__name__)
 
 
+def async_remove_schedule_number_entities(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """Remove schedule temperature numbers left from older versions.
+
+    Those temperatures are edited in the integration settings. Leaving the
+    number entities on the device shows the same values as controls, and the
+    Fahrenheit step rejects them once Home Assistant displays Celsius.
+    """
+    registry = er.async_get(hass)
+    # Copy the list. async_remove changes the registry while we walk it.
+    entries = list(er.async_entries_for_config_entry(registry, entry.entry_id))
+    removed = 0
+    for entity in entries:
+        if entity.domain != Platform.NUMBER:
+            continue
+        registry.async_remove(entity.entity_id)
+        removed += 1
+    if removed:
+        _LOGGER.info(
+            "Removed %s schedule temperature controls; change them in settings",
+            removed,
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Proliphix Plus from a config entry."""
+    async_remove_schedule_number_entities(hass, entry)
     session = async_get_clientsession(hass)
     client = ProliphixClient(
         entry.data[CONF_HOST],
