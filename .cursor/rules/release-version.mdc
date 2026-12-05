@@ -1,0 +1,21 @@
+---
+description: Release versions come from commit subjects. Do not bump manifest.json by hand.
+alwaysApply: true
+---
+
+# Release versions
+
+A push to `development` runs [`.github/workflows/release.yml`](.github/workflows/release.yml). When checks pass, [`scripts/next_version.py`](scripts/next_version.py) reads commits in `origin/main..HEAD`, writes one new `version` in `custom_components/proliphix_plus/manifest.json`, commits `chore(release): X.Y.Z`, pushes that commit to `development` and `main`, and tags `vX.Y.Z`. HACS shows that tag, so the manifest and the tag stay the same number.
+
+Do not edit the manifest version. Do not commit `chore(release):`, push `main`, or create the GitHub release. Those belong to the workflow.
+
+The subject line chooses the bump. The highest rank in the range wins, and only that one number changes:
+
+- `type!:` or a `BREAKING CHANGE:` footer raises the major (`1.2.3` to `2.0.0`)
+- `feat:` raises the minor (`1.2.3` to `1.3.0`)
+- `fix:` raises the patch (`1.2.3` to `1.2.4`)
+- Any other subject, including `chore:`, `refactor:`, and a plain sentence, also raises the patch
+
+`chore(release):` commits do not count. A scope such as `feat(climate):` is still `feat`.
+
+Write the subject for the bump you intend. A new feature written as a plain sentence ships as a patch.
