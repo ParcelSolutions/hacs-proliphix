@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import threading
+import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 
@@ -29,6 +33,140 @@ from .models import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Temporary crash instrumentation. PDP R1.11 section 8 limits sustained traffic,
+# and several writes below target objects the spec marks read-only or undocumented.
+_DEBUG_LOG_PATH = Path(
+    r"c:\Users\janca\Documents\code\hacs-proliphix\debug-c53688.log"
+)
+_debug_guard = threading.Lock()
+_debug_inflight = 0
+_debug_last_mono = 0.0
+_debug_last_uptime: int | None = None
+_UNDOCUMENTED_GETS = {"2.2.1", "4.1.7", "4.1.8", "4.6.1"}
+_RISKY_WRITES = {
+    "2.2.1": "undocumented-reboot",
+    "4.1.4": "fan-state-readonly",
+    "4.1.7": "undocumented-hold",
+    "4.1.8": "undocumented",
+    "4.1.11": "current-class-readonly",
+    "4.1.12": "active-period-do-not-set",
+    "4.6.1": "undocumented-filter",
+}
+
+
+def _debug_short_oid(key: Any) -> str:
+    """Return the numeric OID from a form key or a short id."""
+    text = str(key)
+    if text.lower() == "submit":
+        return ""
+    if text.upper().startswith("OID"):
+        return text[3:]
+    return text
+
+
+def _debug_risky(endpoint: str, oids: dict[str, Any]) -> list[dict[str, Any]]:
+    """Flag OIDs the PDP R1.11 spec says not to get or set this way."""
+    found: list[dict[str, Any]] = []
+    for key, value in oids.items():
+        short = _debug_short_oid(key)
+        if not short:
+            continue
+        reason = None
+        if endpoint == "get" and short in _UNDOCUMENTED_GETS:
+            reason = "undocumented-get"
+        elif endpoint == "pdp":
+            reason = _RISKY_WRITES.get(short)
+            if short == "4.1.10" and str(value) == "0":
+                reason = "current-period-zero"
+            elif short == "4.1.9":
+                reason = "setback-status"
+            elif short == "4.1.10":
+                reason = "current-period"
+        if reason is not None:
+            found.append({"oid": short, "value": value, "reason": reason})
+    return found
+
+
+def _debug_write(hypothesis_id: str, message: str, data: dict[str, Any]) -> None:
+    """Append one NDJSON debug line. Never include credentials."""
+    record = {
+        "sessionId": "c53688",
+        "hypothesisId": hypothesis_id,
+        "location": "api.py:communicate",
+        "message": message,
+        "data": data,
+        "timestamp": int(time.time() * 1000),
+    }
+    try:
+        line = json.dumps(record, default=str) + "\n"
+        with _debug_guard:
+            with _DEBUG_LOG_PATH.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+    except Exception:
+        return
+
+
+def _debug_response_facts(text: str) -> dict[str, Any]:
+    """Pull failure markers and uptime out of a thermostat body."""
+    global _debug_last_uptime
+    uptime: int | None = None
+    for token in ("OID2.1.1=", "OID2_1_1="):
+        index = text.find(token)
+        if index < 0:
+            continue
+        raw = text[index + len(token) :].split("&", 1)[0].strip()
+        if raw.isdigit():
+            uptime = int(raw)
+        break
+    dropped = (
+        _debug_last_uptime is not None
+        and uptime is not None
+        and uptime + 5 < _debug_last_uptime
+    )
+    if uptime is not None:
+        _debug_last_uptime = uptime
+    return {
+        "failed5": text.count("FAILED5"),
+        "failed6": text.count("FAILED6"),
+        "failed8": text.count("FAILED8"),
+        "please_try_again": "please try again" in text.lower(),
+        "uptime": uptime,
+        "uptime_dropped": dropped,
+        "response_len": len(text),
+    }
+
+
+def _debug_note_request(
+    endpoint: str, oids: dict[str, Any], body: str
+) -> dict[str, Any]:
+    """Record request size, spacing, and spec-risky OIDs before the POST."""
+    global _debug_inflight, _debug_last_mono
+    now = time.monotonic()
+    with _debug_guard:
+        gap_ms = (
+            None
+            if _debug_last_mono == 0
+            else int((now - _debug_last_mono) * 1000)
+        )
+        _debug_last_mono = now
+        _debug_inflight += 1
+        inflight = _debug_inflight
+    short_ids = [short for key in oids if (short := _debug_short_oid(key))]
+    info = {
+        "endpoint": endpoint,
+        "oid_count": len(short_ids),
+        "body_len": len(body.encode("utf-8")),
+        "gap_ms": gap_ms,
+        "inflight": inflight,
+        "trailing_amp": body.endswith("&"),
+        "started": now,
+        "risky": _debug_risky(endpoint, oids),
+    }
+    # #region agent log
+    _debug_write("A", "request", info)
+    # #endregion
+    return info
 
 
 class ProliphixAuthError(Exception):
@@ -75,29 +213,68 @@ class ProliphixClient:
 
         last_code = 0
         response_text = ""
+        response_meta: dict[str, Any] = {}
+        # #region agent log
+        debug_request = _debug_note_request(endpoint, oids, body)
+        # #endregion
 
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            if attempt > 1:
-                await asyncio.sleep(RETRY_DELAY)
-            try:
-                timeout = aiohttp.ClientTimeout(total=TIMEOUT)
-                async with self._session.post(
-                    url,
-                    data=body,
-                    headers=headers,
-                    auth=self._auth,
-                    timeout=timeout,
-                ) as response:
-                    last_code = response.status
-                    response_text = await response.text()
-            except (TimeoutError, aiohttp.ClientError) as err:
-                _LOGGER.debug("Attempt %d failed: %s", attempt, err)
-                last_code = 0
-                response_text = ""
-                continue
+        try:
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                if attempt > 1:
+                    await asyncio.sleep(RETRY_DELAY)
+                try:
+                    timeout = aiohttp.ClientTimeout(total=TIMEOUT)
+                    async with self._session.post(
+                        url,
+                        data=body,
+                        headers=headers,
+                        auth=self._auth,
+                        timeout=timeout,
+                    ) as response:
+                        last_code = response.status
+                        response_text = await response.text()
+                        response_meta = {
+                            "server": response.headers.get("Server"),
+                            "connection": response.headers.get("Connection"),
+                            "error": None,
+                        }
+                except (TimeoutError, aiohttp.ClientError) as err:
+                    _LOGGER.debug("Attempt %d failed: %s", attempt, err)
+                    last_code = 0
+                    response_text = ""
+                    response_meta = {
+                        "server": None,
+                        "connection": None,
+                        "error": type(err).__name__,
+                    }
 
-            if last_code == 200:
-                break
+                # #region agent log
+                facts = _debug_response_facts(response_text)
+                _debug_write(
+                    "D",
+                    "response",
+                    {
+                        "endpoint": endpoint,
+                        "attempt": attempt,
+                        "oid_count": debug_request["oid_count"],
+                        "gap_ms": debug_request["gap_ms"],
+                        "inflight": debug_request["inflight"],
+                        "http_code": last_code,
+                        "elapsed_ms": int(
+                            (time.monotonic() - debug_request["started"]) * 1000
+                        ),
+                        **response_meta,
+                        **facts,
+                    },
+                )
+                # #endregion
+
+                if last_code == 200:
+                    break
+        finally:
+            global _debug_inflight
+            with _debug_guard:
+                _debug_inflight = max(0, _debug_inflight - 1)
 
         if last_code == 401:
             raise ProliphixAuthError("Invalid username or password")
