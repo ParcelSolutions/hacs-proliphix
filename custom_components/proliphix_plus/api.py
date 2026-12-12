@@ -36,9 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Temporary crash instrumentation. PDP R1.11 section 8 limits sustained traffic,
 # and several writes below target objects the spec marks read-only or undocumented.
-_DEBUG_LOG_PATH = Path(
-    r"c:\Users\janca\Documents\code\hacs-proliphix\debug-c53688.log"
-)
+_DEBUG_LOG_PATH = Path(r"c:\Users\janca\Documents\code\hacs-proliphix\debug-c53688.log")
 _debug_guard = threading.Lock()
 _debug_inflight = 0
 _debug_last_mono = 0.0
@@ -100,10 +98,12 @@ def _debug_write(hypothesis_id: str, message: str, data: dict[str, Any]) -> None
     }
     try:
         line = json.dumps(record, default=str) + "\n"
-        with _debug_guard:
-            with _DEBUG_LOG_PATH.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-    except Exception:
+        with (
+            _debug_guard,
+            _DEBUG_LOG_PATH.open("a", encoding="utf-8") as handle,
+        ):
+            handle.write(line)
+    except (OSError, TypeError, ValueError):
         return
 
 
@@ -144,11 +144,7 @@ def _debug_note_request(
     global _debug_inflight, _debug_last_mono
     now = time.monotonic()
     with _debug_guard:
-        gap_ms = (
-            None
-            if _debug_last_mono == 0
-            else int((now - _debug_last_mono) * 1000)
-        )
+        gap_ms = None if _debug_last_mono == 0 else int((now - _debug_last_mono) * 1000)
         _debug_last_mono = now
         _debug_inflight += 1
         inflight = _debug_inflight
